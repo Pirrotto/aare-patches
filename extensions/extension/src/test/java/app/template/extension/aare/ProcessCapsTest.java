@@ -67,4 +67,36 @@ public class ProcessCapsTest {
         assertFalse(ProcessCaps.PACKAGE.matcher("app.vela; rm -rf /").matches());
         assertFalse(ProcessCaps.PACKAGE.matcher("vela").matches());
     }
+
+    @Test
+    public void microphoneIsTheThirdLetter() {
+        ProcessCaps.State s = new ProcessCaps.State();
+        s.capability = "L-MNFUATI"; // 28.11 12:29, AARE opened on the phone
+        assertTrue(s.microphone());
+        s.capability = "L--NFUATI"; // the bridge with the location only
+        assertFalse(s.microphone());
+        s.capability = "?";
+        assertNull(s.microphone());
+        s.capability = "L-";
+        assertNull(s.microphone());
+    }
+
+    @Test
+    public void bridgeAsksOnlyForWhatIsSwitchedOn() {
+        assertEquals(0, ProcessCaps.bridgeTypes(false, false));
+        assertEquals(8, ProcessCaps.bridgeTypes(true, false));
+        assertEquals(128, ProcessCaps.bridgeTypes(false, true));
+        assertEquals(136, ProcessCaps.bridgeTypes(true, true));
+    }
+
+    @Test
+    public void bridgeStartsOnlyForAMissingAskedCapability() {
+        assertTrue(ProcessCaps.bridgeNeeded(true, false, false, null));
+        assertTrue(ProcessCaps.bridgeNeeded(false, true, true, false));
+        assertTrue(ProcessCaps.bridgeNeeded(false, null, true, false));
+        // Already there, not asked, or unknown: no start.
+        assertFalse(ProcessCaps.bridgeNeeded(true, true, true, true));
+        assertFalse(ProcessCaps.bridgeNeeded(false, false, false, false));
+        assertFalse(ProcessCaps.bridgeNeeded(true, null, true, null));
+    }
 }

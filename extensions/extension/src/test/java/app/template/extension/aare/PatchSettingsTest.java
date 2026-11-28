@@ -24,5 +24,6 @@ public class PatchSettingsTest {
         assertTrue(PatchSettings.offByDefault(PatchSettings.ASSISTANT_CAR_SCREEN_DRIVING));
         assertTrue(PatchSettings.offByDefault(PatchSettings.MAP_AREA_NOTE));
         assertTrue(PatchSettings.offByDefault(PatchSettings.MAP_AREA_FIX));
+        assertTrue(PatchSettings.offByDefault(PatchSettings.VOICE_REPLY_LOCKED));
     }
 }

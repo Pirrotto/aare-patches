@@ -83,6 +83,8 @@ public final class MicForeground {
     /** For the voice reply's diagnostics: "", or why the phone may not hear. */
     static String note() {
         int types = running;
+        // The location bridge ("Listen with the phone locked") may have given the process the microphone.
+        if (Boolean.TRUE.equals(LocationCheck.aareHadMicrophone)) return "";
         return types >= 0 && !hasMicrophone(types) ? "; AARE has no microphone in the background" : "";
     }
 }

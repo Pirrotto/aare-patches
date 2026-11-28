@@ -33,6 +33,14 @@ final class LocationCheck {
     static final String KEY = PatchSettings.LOCATION_CHECK;
     /** Test fix: the shell starts the location bridge in AARE's process (see {@link LocationBridgeService}). */
     static final String FIX_KEY = PatchSettings.LOCATION_FIX;
+    /** "Listen with the phone locked": the bridge also gives AARE's process the microphone. */
+    static boolean micWanted() {
+        return PatchSettings.isEnabled(null, PatchSettings.VOICE_REPLY) && PatchSettings.isEnabled(null, PatchSettings.VOICE_REPLY_LOCKED);
+    }
+
+    /** AARE's process had the microphone while in use at the last check; null if unknown. */
+    static volatile Boolean aareHadMicrophone;
+
     /** The fix was tried in this session (once per session). */
     private static boolean fixTried;
 
@@ -56,7 +64,7 @@ final class LocationCheck {
 
     /** A new car session began (its first car fix): checks for the next minutes. Any thread. */
     static void sessionStarted() {
-        if (!PatchSettings.isEnabled(null, KEY) && !PatchSettings.isEnabled(null, FIX_KEY)) return;
+        if (!PatchSettings.isEnabled(null, KEY) && !PatchSettings.isEnabled(null, FIX_KEY) && !micWanted()) return;
         Handler h = worker();
         h.post(() -> {
             session++;
@@ -108,6 +116,7 @@ final class LocationCheck {
             reply.readException();
             Map<String, String> states = new LinkedHashMap<>();
             Boolean aareLocation = null;
+            Boolean aareMicrophone = null;
             int n = reply.readInt();
             for (int i = 0; i < n; i++) {
                 String p = reply.readString();
@@ -116,7 +125,11 @@ final class LocationCheck {
                 ProcessCaps.State s = new ProcessCaps.State();
                 s.capability = capability == null ? "?" : capability;
                 Boolean loc = s.location();
-                if (app.getPackageName().equals(p)) aareLocation = loc;
+                if (app.getPackageName().equals(p)) {
+                    aareLocation = loc;
+                    aareMicrophone = s.microphone();
+                    aareHadMicrophone = aareMicrophone;
+                }
                 states.put(p, "state " + procState + ", location " + (loc == null ? "?" : loc ? "yes" : "NO") + " (" + s.capability + ")");
             }
             StringBuilder line = new StringBuilder();
@@ -127,7 +140,7 @@ final class LocationCheck {
             if (!states.containsKey(app.getPackageName())) line.insert(0, "AARE not found; ");
             if (states.size() <= 1) line.append(" (no navigation app running)");
             log(sinceS, line.toString());
-            if (Boolean.FALSE.equals(aareLocation) && !fixTried && PatchSettings.isEnabled(null, FIX_KEY)) {
+            if (!fixTried && ProcessCaps.bridgeNeeded(PatchSettings.isEnabled(null, FIX_KEY), aareLocation, micWanted(), aareMicrophone)) {
                 fixTried = true;
                 startBridge(app, b, sinceS);
             }

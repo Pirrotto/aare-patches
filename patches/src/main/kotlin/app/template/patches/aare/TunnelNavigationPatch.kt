@@ -50,7 +50,7 @@ val tunnelNavigationPatch = patch(
                     setAttribute("android:name", bridge)
                     setAttribute("android:exported", "true")
                     setAttribute("android:permission", "android.permission.INTERACT_ACROSS_USERS_FULL")
-                    setAttribute("android:foregroundServiceType", "location")
+                    setAttribute("android:foregroundServiceType", "location|microphone")
                 }
             }
         }
