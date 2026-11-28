@@ -31,6 +31,29 @@ final class ProcessCaps {
             if (capability.isEmpty() || "?".equals(capability)) return null;
             return capability.charAt(0) == 'L';
         }
+
+        /** "L-MNFUATI": the third letter is the microphone while in use; null if unknown. */
+        Boolean microphone() {
+            if (capability.length() < 3 || "?".equals(capability)) return null;
+            return capability.charAt(2) == 'M';
+        }
+    }
+
+    /** android.content.pm.ServiceInfo types (API 29/30), for the tests without Android. */
+    static final int TYPE_LOCATION = 8;
+    static final int TYPE_MICROPHONE = 128;
+
+    /**
+     * The foreground types the location bridge asks for: the location for "Location for
+     * navigation at the start", the microphone for "Listen with the phone locked"; 0 for none.
+     */
+    static int bridgeTypes(boolean location, boolean microphone) {
+        return (location ? TYPE_LOCATION : 0) | (microphone ? TYPE_MICROPHONE : 0);
+    }
+
+    /** Whether the bridge should be started: an asked capability AARE's process lacks (null: unknown, so not). */
+    static boolean bridgeNeeded(boolean wantLocation, Boolean hasLocation, boolean wantMicrophone, Boolean hasMicrophone) {
+        return (wantLocation && Boolean.FALSE.equals(hasLocation)) || (wantMicrophone && Boolean.FALSE.equals(hasMicrophone));
     }
 
     private ProcessCaps() {

@@ -122,7 +122,14 @@ public final class TunnelNavigation {
     public static boolean onPush(Object locationFeed, Location fix) {
         try {
             if (pushingOurs.get() != null) return false; // our estimate, on its way
-            if (!PatchSettings.isEnabled(null, KEY)) return false;
+            if (!PatchSettings.isEnabled(null, KEY)) {
+                // Tunnel navigation off: "Listen with the phone locked" still needs the session's start.
+                if (locationFeed != micSessionFeed.get() && LocationCheck.micWanted()) {
+                    micSessionFeed = new WeakReference<>(locationFeed);
+                    LocationCheck.sessionStarted();
+                }
+                return false;
+            }
             noteStartFix(locationFeed, fix);
             // AARE makes a new feed for every car session: the last trip's position no longer holds.
             if (locationFeed != feed.get() && lastFix != null) forgetTrip("new car session");
@@ -495,6 +502,8 @@ public final class TunnelNavigation {
     private static final long[] START_SUMMARY_MS = {30_000L, 120_000L};
     private static final TunnelMath.FixStats startStats = new TunnelMath.FixStats();
     private static WeakReference<Object> statsFeed = new WeakReference<>(null);
+    /** The car session whose start was given to the location check while tunnel navigation is off. */
+    private static WeakReference<Object> micSessionFeed = new WeakReference<>(null);
     private static int startSummaries;
 
     /**

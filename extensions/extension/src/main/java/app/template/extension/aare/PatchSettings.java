@@ -57,6 +57,8 @@ public final class PatchSettings {
     public static final String ASSISTANT_CAR_SCREEN_DRIVING = "assistant_car_screen_driving";
     /** Test diagnostics: the map's free area in pixels (Map area check patch). */
     public static final String MAP_AREA_NOTE = "map_area_note";
+    /** A setting of Voice reply: the location bridge also asks for the microphone, so a locked phone hears. */
+    public static final String VOICE_REPLY_LOCKED = "voice_reply_locked";
     /** The map's free area as the largest rectangle the cards leave (Map area fix patch). */
     public static final String MAP_AREA_FIX = "map_area_fix";
 
@@ -127,7 +129,9 @@ public final class PatchSettings {
                     || TUNNEL_MAPS_HERE.equals(f.key) ? TUNNEL_NAVIGATION
                     : ASSISTANT_CAR_SCREEN_DRIVING.equals(f.key) ? ASSISTANT_CAR_SCREEN
                     : RADIO_PAUSE_RECORDING.equals(f.key) ? RADIO_PAUSE : f.key;
-            if (registered.contains(patch)) list.add(f);
+            // "Listen with the phone locked" uses the location bridge of the Tunnel navigation patch.
+            if (VOICE_REPLY_LOCKED.equals(f.key) && !(registered.contains(VOICE_REPLY) && registered.contains(TUNNEL_NAVIGATION))) continue;
+            if (VOICE_REPLY_LOCKED.equals(f.key) || registered.contains(patch)) list.add(f);
         }
         return list;
     }
@@ -175,6 +179,10 @@ public final class PatchSettings {
                         phrase("Car microphone for dictation (test)", "Microfono dell'auto per la dettatura (prova)"),
                         phrase("The speech recognition hears the car's microphone directly. Android 13+.",
                                 "Il riconoscimento vocale sente direttamente il microfono dell'auto. Android 13+."), VOICE_REPLY),
+                new Feature(VOICE_REPLY_LOCKED,
+                        phrase("Listen with the phone locked", "Ascolta col telefono bloccato"),
+                        phrase("With Shizuku, while the car is connected Android lets AARE use the microphone in the background, as the location. It opens only when AARE listens.",
+                                "Con Shizuku, mentre l'auto è collegata Android lascia ad AARE il microfono in sottofondo, come la posizione. Si apre solo quando AARE ascolta."), VOICE_REPLY),
                 new Feature(RADIO_PAUSE,
                         phrase("Pause the radio", "Pausa della radio"),
                         phrase("The radio pauses while AARE reads or listens, instead of getting lower.",
@@ -214,7 +222,7 @@ public final class PatchSettings {
      * Features off until the user turns them on, as AARE would ship them: they change what other apps
      * get (tunnel navigation's estimated position) or read another app's files (voice messages).
      */
-    private static final java.util.Set<String> OFF_BY_DEFAULT = new java.util.HashSet<>(java.util.Arrays.asList(TUNNEL_NAVIGATION, VOICE_MESSAGES, VOICE_REPLY, VOICE_REPLY_ASK, VOICE_REPLY_BEEP, VOICE_REPLY_CAR_MIC, RADIO_PAUSE, RADIO_PAUSE_RECORDING, LOCATION_CHECK, LOCATION_FIX, TUNNEL_MAPS_AUTO, TUNNEL_MAPS_HERE, ASSISTANT_CAR_SCREEN, ASSISTANT_CAR_SCREEN_DRIVING, MAP_AREA_NOTE, MAP_AREA_FIX));
+    private static final java.util.Set<String> OFF_BY_DEFAULT = new java.util.HashSet<>(java.util.Arrays.asList(TUNNEL_NAVIGATION, VOICE_MESSAGES, VOICE_REPLY, VOICE_REPLY_ASK, VOICE_REPLY_BEEP, VOICE_REPLY_CAR_MIC, RADIO_PAUSE, RADIO_PAUSE_RECORDING, LOCATION_CHECK, LOCATION_FIX, TUNNEL_MAPS_AUTO, TUNNEL_MAPS_HERE, ASSISTANT_CAR_SCREEN, ASSISTANT_CAR_SCREEN_DRIVING, MAP_AREA_NOTE, MAP_AREA_FIX, VOICE_REPLY_LOCKED));
 
     /**
      * The voice features use Android 8's audio focus requests; AARE also runs on Android 6 and 7,
@@ -226,7 +234,7 @@ public final class PatchSettings {
     }
 
     private static final Set<String> NEEDS_ANDROID_8 = new HashSet<>(Arrays.asList(
-            VOICE_MESSAGES, VOICE_REPLY, VOICE_REPLY_ASK, VOICE_REPLY_BEEP, VOICE_REPLY_CAR_MIC, RADIO_PAUSE, RADIO_PAUSE_RECORDING));
+            VOICE_MESSAGES, VOICE_REPLY, VOICE_REPLY_ASK, VOICE_REPLY_BEEP, VOICE_REPLY_CAR_MIC, VOICE_REPLY_LOCKED, RADIO_PAUSE, RADIO_PAUSE_RECORDING));
 
     /** Whether [key]'s feature can run on this phone's Android version. */
     public static boolean available(String key) {
