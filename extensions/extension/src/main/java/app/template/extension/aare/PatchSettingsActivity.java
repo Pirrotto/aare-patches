@@ -191,8 +191,7 @@ public final class PatchSettingsActivity extends Activity {
     private static String group(String key) {
         if (PatchSettings.VOICE_REPLY.equals(key) || PatchSettings.VOICE_REPLY_ASK.equals(key)
                 || PatchSettings.VOICE_REPLY_BEEP.equals(key) || PatchSettings.VOICE_REPLY_LOCKED.equals(key) || PatchSettings.VOICE_MESSAGES.equals(key)
-                || PatchSettings.RADIO_PAUSE.equals(key) || PatchSettings.RADIO_PAUSE_RECORDING.equals(key)
-                || PatchSettings.RADIO_PAUSE_MUSIC.equals(key)) {
+                || PatchSettings.RADIO_PAUSE.equals(key) || PatchSettings.RADIO_PAUSE_RECORDING.equals(key)) {
             return PatchSettings.phrase("Messages", "Messaggi");
         }
         if (PatchSettings.TUNNEL_NAVIGATION.equals(key) || PatchSettings.LOCATION_CHECK.equals(key)
@@ -671,23 +670,9 @@ public final class PatchSettingsActivity extends Activity {
     /** As in AARE: a setting that depends on another is shown only while that one is on. */
     private void refreshDependents() {
         for (java.util.Map.Entry<View, String> e : dependents.entrySet()) {
-            e.getKey().setVisibility(chainOn(e.getValue()) ? View.VISIBLE : View.GONE);
+            e.getKey().setVisibility(PatchSettings.isEnabled(this, e.getValue()) ? View.VISIBLE : View.GONE);
         }
         for (Runnable r : requirementUpdates) r.run();
-    }
-
-    /**
-     * Whether [key] and every setting it depends on are on: a sub-option of a sub-option ("Also the
-     * phone's music") stays hidden while the top switch is off, even if its own parent was left on.
-     */
-    private boolean chainOn(String key) {
-        java.util.Map<String, String> parents = new java.util.HashMap<>();
-        for (PatchSettings.Feature f : PatchSettings.features()) parents.put(f.key, f.parent);
-        for (int depth = 0; key != null && depth < 8; depth++) {
-            if (!PatchSettings.isEnabled(this, key)) return false;
-            key = parents.get(key);
-        }
-        return true;
     }
 
     /** AARE's Toggle: title (bodyLarge), subtitle (bodySmall, onSurfaceVariant), Switch; no icon. */

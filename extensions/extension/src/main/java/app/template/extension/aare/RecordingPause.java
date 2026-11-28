@@ -24,7 +24,7 @@ import java.util.List;
  * background) don't count. The end waits [END_HOLD_MS], so a recognizer that restarts doesn't make
  * the radio come and go, and the radio always comes back after [MAX_MS].
  *
- * "Also the phone's music": the car only lowers the phone's music for a recording, so it is paused
+ * The phone's music too: the car only lowers the phone's music for a recording, so it is paused
  * through AARE's own media controls (CarSession's MediaHub, as AARE does when the car takes the
  * sound) and started again afterwards, only if it was playing and this paused it.
  *
@@ -166,7 +166,7 @@ public final class RecordingPause {
                     paused = true;
                     CarRadioFocus.recording(true, focus);
                 }
-                if (!musicPaused && PatchSettings.isEnabled(null, PatchSettings.RADIO_PAUSE_MUSIC)) pauseMusic();
+                if (!musicPaused) pauseMusic();
                 if (paused || musicPaused) {
                     main().removeCallbacks(cap);
                     main().postDelayed(cap, MAX_MS);
