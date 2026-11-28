@@ -225,4 +225,30 @@ public class TunnelMathTest {
         assertNull(TunnelMath.notLearned(3434, false, true, 4f, 15f));
         assertNull(TunnelMath.notLearned(300, false, true, 15f, 15f));
     }
+
+    @Test
+    public void aVagueExitIsMeasuredPessimisticallyFromALaterFix() {
+        // 28.11: the car's GPS at the exit often says 25 m. The exit fix itself, 12 m off, after 600 m:
+        // its accuracy counts as error, (12 + 25) / 600 m.
+        assertEquals(100.0 * 37 / 600, TunnelMath.lateErrorPer100m(12, 0, 0, Double.NaN, Double.NaN, Double.NaN, 25, 600), 1e-9);
+        // A 4 m fix 1 s after the exit, 26 m ahead of the estimate, at 25 m/s straight on: 1 m left,
+        // plus 4 m and a margin of 2.5 + 3 m: (1 + 4 + 5.5) / 300 m.
+        assertEquals(3.5, TunnelMath.lateErrorPer100m(26, 90, 1_000, 25, 25, 90, 4, 300), 1e-9);
+    }
+
+    @Test
+    public void aLateMeasureIsNeverBelowWhatTheFixCanTell() {
+        // Never under the plain error left after carrying the estimate on, nor under the fix's accuracy.
+        double late = TunnelMath.lateErrorPer100m(40, 180, 2_000, 20, 20, 90, 10, 800);
+        double left = Math.sqrt(40 * 40 + 40 * 40); // 40 m behind it, 40 m carried at a right angle
+        assertTrue(late > TunnelMath.errorPer100m(left + 10, 800));
+    }
+
+    @Test
+    public void nothingIsLearnedWithoutAKnownSpeedHeadingOrAccuracy() {
+        assertTrue(Double.isNaN(TunnelMath.lateErrorPer100m(20, 90, 1_000, Double.NaN, 20, 90, 4, 600)));
+        assertTrue(Double.isNaN(TunnelMath.lateErrorPer100m(20, 90, 1_000, 20, Double.NaN, 90, 4, 600)));
+        assertTrue(Double.isNaN(TunnelMath.lateErrorPer100m(20, 90, 1_000, 20, 20, Double.NaN, 4, 600)));
+        assertTrue(Double.isNaN(TunnelMath.lateErrorPer100m(20, 90, 0, 20, 20, 90, Double.NaN, 600)));
+    }
 }

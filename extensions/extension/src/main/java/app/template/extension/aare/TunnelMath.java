@@ -119,6 +119,38 @@ final class TunnelMath {
         return null;
     }
 
+    /** A tunnel whose exit fix was vague can still be measured by a fix this soon after the exit… */
+    static final long EXIT_WAIT_MS = 3_000;
+    /** …that is at least this precise (m): the car's GPS often gives 25 m at a tunnel's exit. */
+    static final float LATE_ACCURACY_M = 30f;
+    /** The estimate carried on to that fix counts as wrong by this share of the way… */
+    static final double CARRIED_SHARE = 0.10;
+    /** …plus this many m per second (the car may speed up, brake or turn a little meanwhile). */
+    static final double CARRIED_MARGIN_MPS = 3;
+
+    /**
+     * An upper bound of the estimate's error per 100 m, measured [dtMs] after the exit by a fix with
+     * [accuracyM]: the estimate made at the exit lies [offM] from the fix towards [offBearingDeg].
+     * It is carried on for dt at the car's speeds (exit and now, m/s) along the fix's heading
+     * [moveBearingDeg]; what is left between the two, plus the fix's accuracy and a margin for the
+     * way carried, counts as error, so the learned figure can only be pessimistic. With dt 0 (the
+     * exit fix itself) that is offM plus the accuracy. NaN when a speed or heading is unknown.
+     */
+    static double lateErrorPer100m(double offM, double offBearingDeg, long dtMs, double speedAtExit, double speedNow,
+                                   double moveBearingDeg, double accuracyM, double travelledM) {
+        if (!(accuracyM >= 0) || !(offM >= 0) || dtMs < 0) return Double.NaN;
+        if (dtMs == 0) return errorPer100m(offM + accuracyM, travelledM);
+        if (!(speedAtExit >= 0) || !(speedNow >= 0) || Double.isNaN(offBearingDeg) || Double.isNaN(moveBearingDeg)) {
+            return Double.NaN;
+        }
+        double s = dtMs / 1000.0;
+        double moved = s * (speedAtExit + speedNow) / 2;
+        double angle = Math.toRadians(offBearingDeg - moveBearingDeg);
+        // The fix against the carried estimate (law of cosines).
+        double left = Math.sqrt(Math.max(0, offM * offM + moved * moved - 2 * offM * moved * Math.cos(angle)));
+        return errorPer100m(left + accuracyM + CARRIED_SHARE * moved + CARRIED_MARGIN_MPS * s, travelledM);
+    }
+
     static boolean mapLearned(double travelledM, double gyroM) {
         if (!(travelledM > 0) || !(gyroM >= 0)) return false;
         return gyroM <= Math.max(MAP_TAIL_M, MAP_TAIL_SHARE * travelledM);
