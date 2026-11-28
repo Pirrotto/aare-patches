@@ -11,6 +11,7 @@ import android.util.Log;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.List;
 
 /**
@@ -23,6 +24,10 @@ import java.util.List;
  * background) don't count. The end waits [END_HOLD_MS], so a recognizer that restarts doesn't make
  * the radio come and go, and the radio always comes back after [MAX_MS].
  *
+ * "Also the phone's music": the car only lowers the phone's music for a recording, so it is paused
+ * through AARE's own media controls (CarSession's MediaHub, as AARE does when the car takes the
+ * sound) and started again afterwards, only if it was playing and this paused it.
+ *
  * Hooks: CarSession.onRunning (a car connected) and CarSession.onClosed (it went).
  */
 // Public: called from AARE's CarSession (another package). Android 8+, as the other voice features
@@ -32,15 +37,19 @@ public final class RecordingPause {
     private static final String TAG = "AarePatchesRecPause";
     static final long END_HOLD_MS = 1_500;
     static final long MAX_MS = 10 * 60_000L;
+    /** The music comes back after the radio, so AARE's own resume (if the car paused it) goes first. */
+    static final long MUSIC_RESUME_MS = 1_000;
 
     private static Handler main;
     private static WeakReference<Object> session = new WeakReference<>(null);
     private static AudioManager audio;
     private static AudioManager.AudioRecordingCallback callback;
     private static boolean paused;
+    private static boolean musicPaused;
+    private static final Runnable musicResume = RecordingPause::resumeMusic;
     private static final Runnable end = RecordingPause::endNow;
     private static final Runnable cap = () -> {
-        if (paused) PatchLog.add("radio", "recording longer than " + MAX_MS / 60_000 + " min: car's sound given back");
+        if (paused || musicPaused) PatchLog.add("radio", "recording longer than " + MAX_MS / 60_000 + " min: car's sound given back");
         endNow();
     };
 
@@ -55,6 +64,13 @@ public final class RecordingPause {
                 || source == MediaRecorder.AudioSource.CAMCORDER
                 || source == MediaRecorder.AudioSource.VOICE_RECOGNITION
                 || source == MediaRecorder.AudioSource.UNPROCESSED;
+    }
+
+    /** Pure: whether the phone's music starts again after a recording. */
+    static boolean resumesMusic(boolean pausedByUs, Boolean playingNow) {
+        // Unknown (AARE's controls not found) or already playing again (the user, or AARE after the
+        // car gave the sound back): left as it is, so a toggle never pauses it by mistake.
+        return pausedByUs && Boolean.FALSE.equals(playingNow);
     }
 
     private static synchronized Handler main() {
@@ -111,6 +127,7 @@ public final class RecordingPause {
     private static void stop() {
         main().removeCallbacks(end);
         main().removeCallbacks(cap);
+        main().removeCallbacks(musicResume);
         if (audio != null && callback != null) {
             try {
                 audio.unregisterAudioRecordingCallback(callback);
@@ -121,8 +138,10 @@ public final class RecordingPause {
         callback = null;
         audio = null;
         session = new WeakReference<>(null);
-        if (paused) PatchLog.add("radio", "car disconnected during a recording");
+        if (paused || musicPaused) PatchLog.add("radio", "car disconnected during a recording");
         paused = false;
+        // The car went: the music stays paused, as when AARE loses the car while it plays.
+        musicPaused = false;
         CarRadioFocus.sessionClosed();
     }
 
@@ -140,12 +159,19 @@ public final class RecordingPause {
                 if (paused) return;
                 if (!PatchSettings.isEnabled(null, PatchSettings.RADIO_PAUSE)
                         || !PatchSettings.isEnabled(null, PatchSettings.RADIO_PAUSE_RECORDING)) return;
+                // A new recording while the music waits to start again: it stays paused for this one.
+                main().removeCallbacks(musicResume);
                 Object focus = guidanceFocus();
-                if (focus == null) return;
-                paused = true;
-                CarRadioFocus.recording(true, focus);
-                main().postDelayed(cap, MAX_MS);
-            } else if (paused) {
+                if (focus != null) {
+                    paused = true;
+                    CarRadioFocus.recording(true, focus);
+                }
+                if (!musicPaused && PatchSettings.isEnabled(null, PatchSettings.RADIO_PAUSE_MUSIC)) pauseMusic();
+                if (paused || musicPaused) {
+                    main().removeCallbacks(cap);
+                    main().postDelayed(cap, MAX_MS);
+                }
+            } else if (paused || musicPaused) {
                 main().removeCallbacks(end);
                 main().postDelayed(end, END_HOLD_MS);
             }
@@ -157,12 +183,84 @@ public final class RecordingPause {
     private static void endNow() {
         main().removeCallbacks(end);
         main().removeCallbacks(cap);
+        if (musicPaused) main().postDelayed(musicResume, MUSIC_RESUME_MS);
         if (!paused) return;
         paused = false;
         try {
             CarRadioFocus.recording(false, guidanceFocus());
         } catch (Throwable t) {
             Log.w(TAG, "end", t);
+        }
+    }
+
+    /** On the main thread, as AARE calls its MediaHub. */
+    private static void pauseMusic() {
+        Object hub = mediaHub();
+        if (hub == null) return;
+        try {
+            if (!Boolean.TRUE.equals(playing(hub))) return;
+            call(hub, "pause");
+            musicPaused = true;
+            PatchLog.add("radio", "phone's music paused for a recording");
+        } catch (Throwable t) {
+            Log.w(TAG, "pauseMusic", t);
+            PatchLog.add("radio", "can't pause the phone's music: " + t.getClass().getSimpleName());
+        }
+    }
+
+    private static void resumeMusic() {
+        if (!musicPaused) return;
+        musicPaused = false;
+        Object hub = mediaHub();
+        if (hub == null) return;
+        try {
+            Boolean now = playing(hub);
+            if (!resumesMusic(true, now)) {
+                PatchLog.add("radio", "phone's music left as it is after the recording (" + (now == null ? "state unknown" : "already playing") + ")");
+                return;
+            }
+            call(hub, "playPause");
+            PatchLog.add("radio", "phone's music started again after the recording");
+        } catch (Throwable t) {
+            Log.w(TAG, "resumeMusic", t);
+            PatchLog.add("radio", "can't start the phone's music again: " + t.getClass().getSimpleName());
+        }
+    }
+
+    /** MediaHub.playback.value.playing, or null if AARE's controls aren't there or nothing plays. */
+    private static Boolean playing(Object hub) {
+        try {
+            Object flow = call(hub, "getPlayback");
+            if (flow == null) return null;
+            Object info = call(flow, "getValue");
+            if (info == null) return null;
+            Object p = call(info, "getPlaying");
+            return p instanceof Boolean ? (Boolean) p : null;
+        } catch (Throwable t) {
+            Log.w(TAG, "playing", t);
+            return null;
+        }
+    }
+
+    /** A public no-argument method of [target]; accessible even when its class isn't public. */
+    private static Object call(Object target, String name) throws Exception {
+        Method m = target.getClass().getMethod(name);
+        m.setAccessible(true);
+        return m.invoke(target);
+    }
+
+    /** CarSession's media (MediaHub): the controls AARE's own media screen and car keys use. */
+    private static Object mediaHub() {
+        Object s = session.get();
+        if (s == null) return null;
+        try {
+            Field f = s.getClass().getDeclaredField("media");
+            f.setAccessible(true);
+            return f.get(s);
+        } catch (Throwable t) {
+            Log.w(TAG, "mediaHub", t);
+            PatchLog.add("radio", "AARE's media controls not found: " + t.getClass().getSimpleName());
+            return null;
         }
     }
 
