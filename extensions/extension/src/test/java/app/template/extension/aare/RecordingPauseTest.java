@@ -24,4 +24,19 @@ public class RecordingPauseTest {
         assertFalse(RecordingPause.counts(MediaRecorder.AudioSource.VOICE_CALL, false));
         assertFalse(RecordingPause.counts(MediaRecorder.AudioSource.MIC, true));
     }
+
+    @Test
+    public void musicStartsAgainOnlyIfThisPausedItAndItIsStillPaused() {
+        assertTrue(RecordingPause.resumesMusic(true, false));
+    }
+
+    @Test
+    public void musicIsNotToggledWhenPlayingUnknownOrNotPausedByUs() {
+        // Already playing again (the user, or AARE after the car), so a toggle would pause it.
+        assertFalse(RecordingPause.resumesMusic(true, true));
+        // AARE's controls not found: nothing is touched.
+        assertFalse(RecordingPause.resumesMusic(true, null));
+        // Music that was already paused before the recording stays paused.
+        assertFalse(RecordingPause.resumesMusic(false, false));
+    }
 }

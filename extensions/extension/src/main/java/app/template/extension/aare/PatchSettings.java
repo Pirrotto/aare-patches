@@ -41,6 +41,8 @@ public final class PatchSettings {
     public static final String RADIO_PAUSE = "radio_pause";
     /** A setting of Car radio pause: the radio also pauses while a phone app records. */
     public static final String RADIO_PAUSE_RECORDING = "radio_pause_recording";
+    /** A setting of "Also while an app records": the phone's music pauses too, instead of getting lower. */
+    public static final String RADIO_PAUSE_MUSIC = "radio_pause_music";
     /** Test diagnostics: whether AARE and the navigation apps may read the location (Tunnel navigation patch). */
     public static final String LOCATION_CHECK = "location_check";
     /** Test fix: AARE's service restarted through Shizuku so navigation apps get the location (Tunnel navigation patch). */
@@ -126,7 +128,7 @@ public final class PatchSettings {
                     : LOCATION_CHECK.equals(f.key) || LOCATION_FIX.equals(f.key) || TUNNEL_MAPS_AUTO.equals(f.key)
                     || TUNNEL_MAPS_HERE.equals(f.key) ? TUNNEL_NAVIGATION
                     : ASSISTANT_CAR_SCREEN_DRIVING.equals(f.key) ? ASSISTANT_CAR_SCREEN
-                    : RADIO_PAUSE_RECORDING.equals(f.key) ? RADIO_PAUSE : f.key;
+                    : RADIO_PAUSE_RECORDING.equals(f.key) || RADIO_PAUSE_MUSIC.equals(f.key) ? RADIO_PAUSE : f.key;
             // "Listen with the phone locked" uses the location bridge of the Tunnel navigation patch.
             if (VOICE_REPLY_LOCKED.equals(f.key) && !(registered.contains(VOICE_REPLY) && registered.contains(TUNNEL_NAVIGATION))) continue;
             if (VOICE_REPLY_LOCKED.equals(f.key) || registered.contains(patch)) list.add(f);
@@ -185,6 +187,10 @@ public final class PatchSettings {
                         phrase("Also while an app records", "Anche quando un'app registra"),
                         phrase("The car's radio pauses while you record a voice message or dictate on the phone.",
                                 "La radio dell'auto va in pausa mentre registri un vocale o detti sul telefono."), RADIO_PAUSE),
+                new Feature(RADIO_PAUSE_MUSIC,
+                        phrase("Also the phone's music", "Anche la musica del telefono"),
+                        phrase("The music playing from the phone pauses too, and starts again after the recording.",
+                                "Anche la musica del telefono va in pausa e riparte dopo la registrazione."), RADIO_PAUSE_RECORDING),
                 new Feature(ASSISTANT_CAR_SCREEN,
                         phrase("Assistant on the car screen", "Assistente sullo schermo dell'auto"),
                         phrase("If its car app doesn't answer AARE (Google), the voice button opens it on the car screen or the phone.",
@@ -216,7 +222,7 @@ public final class PatchSettings {
      * Features off until the user turns them on, as AARE would ship them: they change what other apps
      * get (tunnel navigation's estimated position) or read another app's files (voice messages).
      */
-    private static final java.util.Set<String> OFF_BY_DEFAULT = new java.util.HashSet<>(java.util.Arrays.asList(TUNNEL_NAVIGATION, VOICE_MESSAGES, VOICE_REPLY, VOICE_REPLY_ASK, VOICE_REPLY_BEEP, RADIO_PAUSE, RADIO_PAUSE_RECORDING, LOCATION_CHECK, LOCATION_FIX, TUNNEL_MAPS_AUTO, TUNNEL_MAPS_HERE, ASSISTANT_CAR_SCREEN, ASSISTANT_CAR_SCREEN_DRIVING, MAP_AREA_NOTE, MAP_AREA_FIX, VOICE_REPLY_LOCKED));
+    private static final java.util.Set<String> OFF_BY_DEFAULT = new java.util.HashSet<>(java.util.Arrays.asList(TUNNEL_NAVIGATION, VOICE_MESSAGES, VOICE_REPLY, VOICE_REPLY_ASK, VOICE_REPLY_BEEP, RADIO_PAUSE, RADIO_PAUSE_RECORDING, RADIO_PAUSE_MUSIC, LOCATION_CHECK, LOCATION_FIX, TUNNEL_MAPS_AUTO, TUNNEL_MAPS_HERE, ASSISTANT_CAR_SCREEN, ASSISTANT_CAR_SCREEN_DRIVING, MAP_AREA_NOTE, MAP_AREA_FIX, VOICE_REPLY_LOCKED));
 
     /**
      * The voice features use Android 8's audio focus requests; AARE also runs on Android 6 and 7,
@@ -228,7 +234,7 @@ public final class PatchSettings {
     }
 
     private static final Set<String> NEEDS_ANDROID_8 = new HashSet<>(Arrays.asList(
-            VOICE_MESSAGES, VOICE_REPLY, VOICE_REPLY_ASK, VOICE_REPLY_BEEP, VOICE_REPLY_LOCKED, RADIO_PAUSE, RADIO_PAUSE_RECORDING));
+            VOICE_MESSAGES, VOICE_REPLY, VOICE_REPLY_ASK, VOICE_REPLY_BEEP, VOICE_REPLY_LOCKED, RADIO_PAUSE, RADIO_PAUSE_RECORDING, RADIO_PAUSE_MUSIC));
 
     /** Whether [key]'s feature can run on this phone's Android version. */
     public static boolean available(String key) {
