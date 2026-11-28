@@ -57,6 +57,14 @@ public final class TunnelNavigation {
     private static WeakReference<Object> feed = new WeakReference<>(null);
     private static Handler worker;
 
+    // A tunnel whose exit fix was too vague to learn from, waiting up to EXIT_WAIT_MS for a precise one.
+    // Read and written in onPush only (AARE's location feed thread).
+    private static Location pendingEstimate;
+    private static long pendingAt;
+    private static double pendingTravelledM;
+    private static float pendingSpeed;
+    private static TunnelMath.ErrorLearner pendingLearner;
+
     // Last real fix.
     private static Location lastFix;
     private static long lastFixAt;
@@ -186,29 +194,37 @@ public final class TunnelNavigation {
                 // that ran to the GPS's return (not frozen at the 5 km / 5 min limit).
                 String notLearned = TunnelMath.notLearned(travelledM, limitLogged, fix.hasAccuracy(),
                         fix.hasAccuracy() ? fix.getAccuracy() : Float.NaN, LEARN_ACCURACY_M);
+                // Each way's error is learned only from an estimate that used it alone.
+                TunnelMath.ErrorLearner learner = !usedMap ? (usedGyro ? errorRate : null)
+                        : TunnelMath.mapLearned(travelledM, gyroM) ? mapErrorRate : null;
+                pendingEstimate = null;
+                // Long enough and not stopped at its limit: only the exit fix was too vague.
+                boolean vague = notLearned != null && travelledM >= TunnelMath.ErrorLearner.MIN_TUNNEL_M && !limitLogged;
                 // A tunnel long enough to learn from that wasn't counted says why, so a slow learning is explained.
                 if (notLearned != null && travelledM >= TunnelMath.ErrorLearner.MIN_TUNNEL_M) {
-                    PatchLog.add("tunnel", "error not learned from this tunnel: " + notLearned);
+                    PatchLog.add("tunnel", "error not learned from this tunnel: " + notLearned
+                            + (vague && learner != null ? "; waiting " + TunnelMath.EXIT_WAIT_MS / 1000
+                            + " s for a fix within " + (int) TunnelMath.LATE_ACCURACY_M + " m" : ""));
                 }
-                if (notLearned == null) {
-                    // Each way's error is learned only from an estimate that used it alone.
-                    TunnelMath.ErrorLearner learner = !usedMap ? (usedGyro ? errorRate : null)
-                            : TunnelMath.mapLearned(travelledM, gyroM) ? mapErrorRate : null;
+                if (notLearned == null || (vague && learner != null)) {
                     if (learner == null) {
                         PatchLog.add("tunnel", "estimate used the tunnel map and " + (int) gyroM
                                 + " m of gyroscope: too much to learn the map's error from it");
+                    } else if (notLearned == null) {
+                        learn(learner, per100);
                     } else {
-                        synchronized (learnedLock) {
-                            if (learner.add(per100)) {
-                                PatchLog.add("tunnel", (learner == mapErrorRate ? "tunnel map error" : "tunnel error") + " measured "
-                                        + learner.samples() + " times; reported now "
-                                        + String.format(java.util.Locale.ROOT, "%.1f", learner.rate() * 100) + " m per 100 m"
-                                        + (learner.ready() ? "" : " (the default until " + TunnelMath.ErrorLearner.MIN_SAMPLES + " tunnels)"));
-                                saveLearned();
-                            }
-                        }
+                        // The exit fix itself may do (25 m), else one of the next few seconds.
+                        Float v = carSpeed();
+                        pendingEstimate = new Location(estimate);
+                        pendingAt = now;
+                        pendingTravelledM = travelledM;
+                        pendingSpeed = v != null ? v : fix.hasSpeed() ? fix.getSpeed() : Float.NaN;
+                        pendingLearner = learner;
+                        learnLate(fix, now);
                     }
                 }
+            } else if (pendingEstimate != null) {
+                learnLate(fix, now);
             }
             lastFix = new Location(fix);
             lastFixAt = now;
@@ -220,6 +236,47 @@ public final class TunnelNavigation {
             Log.w(TAG, "onPush", t);
             return false;
         }
+    }
+
+    private static void learn(TunnelMath.ErrorLearner learner, double per100) {
+        synchronized (learnedLock) {
+            if (learner.add(per100)) {
+                PatchLog.add("tunnel", (learner == mapErrorRate ? "tunnel map error" : "tunnel error") + " measured "
+                        + learner.samples() + " times; reported now "
+                        + String.format(java.util.Locale.ROOT, "%.1f", learner.rate() * 100) + " m per 100 m"
+                        + (learner.ready() ? "" : " (the default until " + TunnelMath.ErrorLearner.MIN_SAMPLES + " tunnels)"));
+                saveLearned();
+            }
+        }
+    }
+
+    /**
+     * A tunnel whose exit fix was vague: measured from the first fix within LATE_ACCURACY_M in the
+     * EXIT_WAIT_MS after the exit (TunnelMath.lateErrorPer100m), pessimistic by construction.
+     */
+    private static void learnLate(Location fix, long now) {
+        long dt = now - pendingAt;
+        if (dt > TunnelMath.EXIT_WAIT_MS) {
+            PatchLog.add("tunnel", "error not learned from this tunnel: no fix within "
+                    + (int) TunnelMath.LATE_ACCURACY_M + " m in the " + TunnelMath.EXIT_WAIT_MS / 1000 + " s after the exit");
+            pendingEstimate = null;
+            return;
+        }
+        if (!fix.hasAccuracy() || fix.getAccuracy() > TunnelMath.LATE_ACCURACY_M) return;
+        Float v = carSpeed();
+        double speedNow = v != null ? v : fix.hasSpeed() ? fix.getSpeed() : Double.NaN;
+        double heading = fix.hasBearing() && fix.hasSpeed() && fix.getSpeed() > MOVING_MPS ? fix.getBearing() : Double.NaN;
+        float off = pendingEstimate.distanceTo(fix);
+        double per100 = TunnelMath.lateErrorPer100m(off, pendingEstimate.bearingTo(fix), dt, pendingSpeed, speedNow,
+                heading, fix.getAccuracy(), pendingTravelledM);
+        if (Double.isNaN(per100)) return; // speed or heading unknown: wait for another fix
+        TunnelMath.ErrorLearner learner = pendingLearner;
+        pendingEstimate = null;
+        PatchLog.add("tunnel", "error measured " + String.format(java.util.Locale.ROOT, "%.1f", dt / 1000.0)
+                + " s after the exit, with a fix of " + Math.round(fix.getAccuracy()) + " m: at most "
+                + String.format(java.util.Locale.ROOT, "%.1f", per100) + " m per 100 m (with the fix's accuracy"
+                + (dt > 0 ? " and a margin for the " + String.format(java.util.Locale.ROOT, "%.1f", dt / 1000.0) + " s" : "") + ")");
+        learn(learner, per100);
     }
 
     // endregion
@@ -236,6 +293,7 @@ public final class TunnelNavigation {
         if (lastFix == null && estimate == null) return;
         lastFix = null;
         estimate = null;
+        pendingEstimate = null;
         match = null;
         previousFix = null;
         previousYaw = null;
