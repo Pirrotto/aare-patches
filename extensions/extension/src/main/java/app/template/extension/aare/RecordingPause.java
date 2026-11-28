@@ -7,6 +7,7 @@ import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.lang.ref.WeakReference;
@@ -26,7 +27,11 @@ import java.util.List;
  *
  * The phone's music too: the car only lowers the phone's music for a recording, so it is paused
  * through AARE's own media controls (CarSession's MediaHub, as AARE does when the car takes the
- * sound) and started again afterwards, only if it was playing and this paused it.
+ * sound) and started again afterwards, only if it was playing and this paused it. A recording app
+ * (WhatsApp) often takes the phone's sound for good just before it records, and the music app then
+ * stops by itself and never comes back: so AARE's playing state is looked at every [MUSIC_POLL_MS]
+ * while a car is connected, and music that played up to [MUSIC_SEEN_MS] before the recording counts
+ * as stopped by it and is started again too.
  *
  * Hooks: CarSession.onRunning (a car connected) and CarSession.onClosed (it went).
  */
@@ -39,6 +44,11 @@ public final class RecordingPause {
     static final long MAX_MS = 10 * 60_000L;
     /** The music comes back after the radio, so AARE's own resume (if the car paused it) goes first. */
     static final long MUSIC_RESUME_MS = 1_000;
+    /** Music seen playing this long before a recording counts as stopped by the recording app. */
+    static final long MUSIC_SEEN_MS = 3_000;
+    static final long MUSIC_POLL_MS = 1_000;
+    /** What a recording does to the phone's music ({@link #musicAtRecording}). */
+    static final int MUSIC_LEAVE = 0, MUSIC_PAUSE = 1, MUSIC_STOPPED_BY_APP = 2;
 
     private static Handler main;
     private static WeakReference<Object> session = new WeakReference<>(null);
@@ -46,6 +56,12 @@ public final class RecordingPause {
     private static AudioManager.AudioRecordingCallback callback;
     private static boolean paused;
     private static boolean musicPaused;
+    /** The music was already looked at for this recording (one decision, one log line). */
+    private static boolean musicChecked;
+    /** elapsedRealtime when AARE last showed the phone's music playing; -1 not this connection. */
+    private static long musicSeenAt = -1;
+    private static boolean hubMissingNoted;
+    private static final Runnable musicPoll = RecordingPause::pollMusic;
     private static final Runnable musicResume = RecordingPause::resumeMusic;
     private static final Runnable end = RecordingPause::endNow;
     private static final Runnable cap = () -> {
@@ -64,6 +80,18 @@ public final class RecordingPause {
                 || source == MediaRecorder.AudioSource.CAMCORDER
                 || source == MediaRecorder.AudioSource.VOICE_RECOGNITION
                 || source == MediaRecorder.AudioSource.UNPROCESSED;
+    }
+
+    /**
+     * Pure: at the start of a recording, [playingNow] is AARE's playing state (null unknown) and
+     * [sinceSeenMs] how long ago the music was last seen playing (negative: not seen).
+     */
+    static int musicAtRecording(Boolean playingNow, long sinceSeenMs) {
+        if (Boolean.TRUE.equals(playingNow)) return MUSIC_PAUSE;
+        if (Boolean.FALSE.equals(playingNow) && sinceSeenMs >= 0 && sinceSeenMs <= MUSIC_SEEN_MS) {
+            return MUSIC_STOPPED_BY_APP;
+        }
+        return MUSIC_LEAVE;
     }
 
     /** Pure: whether the phone's music starts again after a recording. */
@@ -117,6 +145,9 @@ public final class RecordingPause {
             // Registered for the whole connection: the switch is read at each change, so turning it on
             // or off works at once.
             audio.registerAudioRecordingCallback(callback, main());
+            musicSeenAt = -1;
+            hubMissingNoted = false;
+            main().postDelayed(musicPoll, MUSIC_POLL_MS);
             changed(audio.getActiveRecordingConfigurations());
         } catch (Throwable t) {
             Log.w(TAG, "start", t);
@@ -128,6 +159,7 @@ public final class RecordingPause {
         main().removeCallbacks(end);
         main().removeCallbacks(cap);
         main().removeCallbacks(musicResume);
+        main().removeCallbacks(musicPoll);
         if (audio != null && callback != null) {
             try {
                 audio.unregisterAudioRecordingCallback(callback);
@@ -142,6 +174,8 @@ public final class RecordingPause {
         paused = false;
         // The car went: the music stays paused, as when AARE loses the car while it plays.
         musicPaused = false;
+        musicChecked = false;
+        musicSeenAt = -1;
         CarRadioFocus.sessionClosed();
     }
 
@@ -166,7 +200,10 @@ public final class RecordingPause {
                     paused = true;
                     CarRadioFocus.recording(true, focus);
                 }
-                if (!musicPaused) pauseMusic();
+                if (!musicChecked) {
+                    musicChecked = true;
+                    pauseMusic();
+                }
                 if (paused || musicPaused) {
                     main().removeCallbacks(cap);
                     main().postDelayed(cap, MAX_MS);
@@ -174,6 +211,9 @@ public final class RecordingPause {
             } else if (paused || musicPaused) {
                 main().removeCallbacks(end);
                 main().postDelayed(end, END_HOLD_MS);
+            } else {
+                // Nothing was paused for it: the next recording looks at the music again.
+                musicChecked = false;
             }
         } catch (Throwable t) {
             Log.w(TAG, "changed", t);
@@ -183,6 +223,7 @@ public final class RecordingPause {
     private static void endNow() {
         main().removeCallbacks(end);
         main().removeCallbacks(cap);
+        musicChecked = false;
         if (musicPaused) main().postDelayed(musicResume, MUSIC_RESUME_MS);
         if (!paused) return;
         paused = false;
@@ -198,10 +239,22 @@ public final class RecordingPause {
         Object hub = mediaHub();
         if (hub == null) return;
         try {
-            if (!Boolean.TRUE.equals(playing(hub))) return;
-            call(hub, "pause");
-            musicPaused = true;
-            PatchLog.add("radio", "phone's music paused for a recording");
+            Boolean now = playing(hub);
+            long since = musicSeenAt < 0 ? -1 : SystemClock.elapsedRealtime() - musicSeenAt;
+            switch (musicAtRecording(now, since)) {
+                case MUSIC_PAUSE:
+                    call(hub, "pause");
+                    musicPaused = true;
+                    PatchLog.add("radio", "phone's music paused for a recording");
+                    break;
+                case MUSIC_STOPPED_BY_APP:
+                    musicPaused = true;
+                    PatchLog.add("radio", "phone's music stopped by the recording app " + since / 100 / 10.0 + " s before: started again after");
+                    break;
+                default:
+                    PatchLog.add("radio", "phone's music not touched: " + (now == null ? "state unknown"
+                            : since < 0 ? "not playing" : "stopped " + since / 1000 + " s before the recording"));
+            }
         } catch (Throwable t) {
             Log.w(TAG, "pauseMusic", t);
             PatchLog.add("radio", "can't pause the phone's music: " + t.getClass().getSimpleName());
@@ -224,6 +277,21 @@ public final class RecordingPause {
         } catch (Throwable t) {
             Log.w(TAG, "resumeMusic", t);
             PatchLog.add("radio", "can't start the phone's music again: " + t.getClass().getSimpleName());
+        }
+    }
+
+    /** Every [MUSIC_POLL_MS] while a car is connected: when AARE last showed the music playing. */
+    private static void pollMusic() {
+        try {
+            if (session.get() == null) return;
+            if (!musicPaused && PatchSettings.isEnabled(null, PatchSettings.RADIO_PAUSE)
+                    && PatchSettings.isEnabled(null, PatchSettings.RADIO_PAUSE_RECORDING)) {
+                Object hub = mediaHub();
+                if (hub != null && Boolean.TRUE.equals(playing(hub))) musicSeenAt = SystemClock.elapsedRealtime();
+            }
+            main().postDelayed(musicPoll, MUSIC_POLL_MS);
+        } catch (Throwable t) {
+            Log.w(TAG, "pollMusic", t);
         }
     }
 
@@ -259,7 +327,9 @@ public final class RecordingPause {
             return f.get(s);
         } catch (Throwable t) {
             Log.w(TAG, "mediaHub", t);
-            PatchLog.add("radio", "AARE's media controls not found: " + t.getClass().getSimpleName());
+            // Looked at every second: noted once per connection.
+            if (!hubMissingNoted) PatchLog.add("radio", "AARE's media controls not found: " + t.getClass().getSimpleName());
+            hubMissingNoted = true;
             return null;
         }
     }

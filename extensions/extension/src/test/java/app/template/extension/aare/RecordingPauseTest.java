@@ -1,5 +1,6 @@
 package app.template.extension.aare;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -38,5 +39,26 @@ public class RecordingPauseTest {
         assertFalse(RecordingPause.resumesMusic(true, null));
         // Music that was already paused before the recording stays paused.
         assertFalse(RecordingPause.resumesMusic(false, false));
+    }
+
+    @Test
+    public void playingMusicIsPausedByTheRecording() {
+        assertEquals(RecordingPause.MUSIC_PAUSE, RecordingPause.musicAtRecording(true, -1));
+        assertEquals(RecordingPause.MUSIC_PAUSE, RecordingPause.musicAtRecording(true, 500));
+    }
+
+    @Test
+    public void musicThatTheRecordingAppJustStoppedComesBackAfter() {
+        // WhatsApp takes the sound just before it records: the music app stops by itself.
+        assertEquals(RecordingPause.MUSIC_STOPPED_BY_APP, RecordingPause.musicAtRecording(false, 0));
+        assertEquals(RecordingPause.MUSIC_STOPPED_BY_APP, RecordingPause.musicAtRecording(false, RecordingPause.MUSIC_SEEN_MS));
+    }
+
+    @Test
+    public void musicStoppedEarlierOrUnknownIsLeftAlone() {
+        // Paused by the user a while ago, never seen playing, or AARE's state unknown: nothing starts.
+        assertEquals(RecordingPause.MUSIC_LEAVE, RecordingPause.musicAtRecording(false, RecordingPause.MUSIC_SEEN_MS + 1));
+        assertEquals(RecordingPause.MUSIC_LEAVE, RecordingPause.musicAtRecording(false, -1));
+        assertEquals(RecordingPause.MUSIC_LEAVE, RecordingPause.musicAtRecording(null, 0));
     }
 }
