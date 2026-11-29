@@ -26,8 +26,9 @@ on:
       - 'tools/tunnelmaps/**'
       - '.github/workflows/tunnel-maps.yml'
 
+# Publishing runs one at a time; a pull request's tests (nothing published) don't wait behind them.
 concurrency:
-  group: tunnel-maps
+  group: ${{ github.event_name == 'pull_request' && format('tunnel-maps-pr-{0}', github.ref) || 'tunnel-maps' }}
   cancel-in-progress: false
 
 jobs:
@@ -115,7 +116,9 @@ jobs:
             [ -n "$cc" ] || continue
             # Stop well before the job's limit (350 min): the rest is due again tomorrow.
             if [ "$SECONDS" -gt $((320 * 60)) ]; then left=$((left + 1)); continue; fi
-            built=$(python3 tools/tunnelmaps/tunnelmaps.py country "$cc" --out work) || { failed="$failed $cc"; continue; }
+            # One country never holds the run longer than 90 minutes (France's 4.6 GB file comes in
+            # slowly): past that it is tried again at the next run.
+            built=$(timeout 90m python3 tools/tunnelmaps/tunnelmaps.py country "$cc" --out work) || { failed="$failed $cc"; continue; }
             [ -n "$built" ] || continue  # no tunnel worth a map
             read -r sha ways <<< "$built"
             old=$(awk -v c="$cc" '$1 == c { print $2 }' old/index.txt)

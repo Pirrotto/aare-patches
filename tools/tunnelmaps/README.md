@@ -37,8 +37,11 @@ Data © OpenStreetMap contributors, [ODbL 1.0](https://opendatacommons.org/licen
   Each country comes from its file at [Geofabrik](https://download.geofabrik.de/) (OpenStreetMap,
   cut by country every day), with osmium-tool on the runner: the tunnel ways that have a point
   inside the country's boundary, taken from the same file, as Overpass's `way(area)` gives them.
-  When Geofabrik has no file for a country, its file is over 8 GB (the United States), osmium isn't
-  installed, the boundary isn't in the file or anything fails, the shared Overpass servers do it.
+  A boundary that can't be closed from the file (France's takes in its overseas regions) leaves the
+  whole file, Geofabrik's cut with a few kilometres around the country: a border tunnel is then in
+  both maps, which the phone takes for one. When Geofabrik has no file for a country, its file is
+  over 8 GB (the United States), osmium isn't installed or anything fails, the shared Overpass
+  servers do it. One country gets 90 minutes at most; past that it is tried again at the next run.
   A country the shared Overpass servers can't answer whole (Germany and France got a 502 every
   time) is asked for in tiles of its bounding box, each tile split in four again when it fails, two
   more times at most (64 tiles), with the ways merged by their id. It gets 45 minutes; past that it
