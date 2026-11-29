@@ -53,6 +53,12 @@ jobs:
           mkdir -p work
           python3 tools/tunnelmaps/tunnelmaps.py country CH --out work
           ls -la work
+      - name: Dry run (France, a boundary with overseas regions; not published)
+        continue-on-error: true
+        run: |
+          mkdir -p work
+          timeout 20m python3 tools/tunnelmaps/tunnelmaps.py country FR --out work
+          ls -la work
 
   publish:
     name: Build, sign and publish
@@ -115,7 +121,8 @@ jobs:
             [ -n "$cc" ] || continue
             # Stop well before the job's limit (350 min): the rest is due again tomorrow.
             if [ "$SECONDS" -gt $((320 * 60)) ]; then left=$((left + 1)); continue; fi
-            built=$(python3 tools/tunnelmaps/tunnelmaps.py country "$cc" --out work) || { failed="$failed $cc"; continue; }
+            # One country never holds the run longer than 40 minutes: it is tried again at the next run.
+            built=$(timeout 40m python3 tools/tunnelmaps/tunnelmaps.py country "$cc" --out work) || { failed="$failed $cc"; continue; }
             [ -n "$built" ] || continue  # no tunnel worth a map
             read -r sha ways <<< "$built"
             old=$(awk -v c="$cc" '$1 == c { print $2 }' old/index.txt)

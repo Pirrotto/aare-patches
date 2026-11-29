@@ -484,7 +484,7 @@ def _features(path):
 def geofabrik_ways(code):
     """
     [code]'s tunnel ways from its Geofabrik extract; None when Geofabrik has no extract for it, it
-    is too big, osmium isn't installed, or its boundary isn't in the file (then Overpass does it).
+    is too big or osmium isn't installed (then Overpass does it).
     """
     global _geofabrik_index
     if shutil.which("osmium") is None:
@@ -514,17 +514,24 @@ def geofabrik_ways(code):
         _osmium("tags-filter", pbf, "r/admin_level=2", "-o", os.path.join(work, "b.pbf"))
         _osmium("export", os.path.join(work, "b.pbf"), "-f", "geojsonseq", "-o", os.path.join(work, "b.json"))
         shape = boundary(_features(os.path.join(work, "b.json")), code)
-        if shape is None:
-            print("  %s: no boundary in Geofabrik's file, from Overpass" % code, file=sys.stderr)
-            return None
-        with open(os.path.join(work, "country.geojson"), "w") as f:
-            json.dump({"type": "Feature", "properties": {}, "geometry": shape}, f)
-        # Tunnel ways (whole, with their points), then those with a point inside the country.
+        # Tunnel ways (whole, with their points).
         _osmium("tags-filter", pbf, "w/tunnel=yes", "-o", os.path.join(work, "t.pbf"))
         os.remove(pbf)
-        _osmium("extract", "-p", os.path.join(work, "country.geojson"), "-s", "complete_ways",
-                os.path.join(work, "t.pbf"), "-o", os.path.join(work, "c.pbf"))
-        _osmium("export", os.path.join(work, "c.pbf"), "-c", lines, "-f", "geojsonseq", "-o", os.path.join(work, "c.json"))
+        tunnels = os.path.join(work, "t.pbf")
+        if shape is None:
+            # A boundary that can't be closed from this file (France's takes in its overseas
+            # regions, which aren't in it): the whole file, Geofabrik's cut of the country with a
+            # few kilometres around it. A tunnel on the border is then in both countries' maps too,
+            # which the phone takes for one (TunnelMatch: fits at the same place).
+            print("  %s: boundary not in Geofabrik's file, its whole cut is used" % code, file=sys.stderr)
+        else:
+            with open(os.path.join(work, "country.geojson"), "w") as f:
+                json.dump({"type": "Feature", "properties": {}, "geometry": shape}, f)
+            # Those with a point inside the country, as Overpass's way(area).
+            _osmium("extract", "-p", os.path.join(work, "country.geojson"), "-s", "complete_ways",
+                    tunnels, "-o", os.path.join(work, "c.pbf"))
+            tunnels = os.path.join(work, "c.pbf")
+        _osmium("export", tunnels, "-c", lines, "-f", "geojsonseq", "-o", os.path.join(work, "c.json"))
         return from_geojson(_features(os.path.join(work, "c.json")))
     finally:
         shutil.rmtree(work, ignore_errors=True)
