@@ -34,4 +34,12 @@ public class CallWatchTest {
         assertEquals("phone call", CallWatch.modeName(AudioManager.MODE_IN_CALL));
         assertEquals("app call", CallWatch.modeName(AudioManager.MODE_IN_COMMUNICATION));
     }
+
+    @Test
+    public void noVoiceQuestionDuringACall() {
+        assertTrue(CallWatch.asksByVoice(true, false));
+        // The microphone is silent and the question would talk over the call.
+        assertFalse(CallWatch.asksByVoice(true, true));
+        assertFalse(CallWatch.asksByVoice(false, false));
+    }
 }

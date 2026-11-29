@@ -298,7 +298,13 @@ public final class VoiceReply {
                 }
                 PatchLog.add("reply", "Reply card shown");
                 if (state == State.ASKING) stopListening();
-                if (PatchSettings.isEnabled(context(), PatchSettings.VOICE_REPLY_ASK)) {
+                boolean inCall = CallWatch.inCallNow();
+                if (inCall && PatchSettings.isEnabled(context(), PatchSettings.VOICE_REPLY_ASK)) {
+                    // Android gives every app but the call a silent microphone, and the question
+                    // would talk over the call: the card stays, to tap once the call is over.
+                    PatchLog.add("reply", "a call is on: not asked by voice, the Reply card stays");
+                }
+                if (CallWatch.asksByVoice(PatchSettings.isEnabled(context(), PatchSettings.VOICE_REPLY_ASK), inCall)) {
                     // "Ask by voice to reply": a spoken yes starts the dictation, as tapping Reply does.
                     setState(State.ASKING);
                     speakingOurs = true;
@@ -412,6 +418,16 @@ public final class VoiceReply {
     private static void startDictation() {
         if (context() == null) {
             PatchLog.add("reply", "Reply tapped but AARE's listener is gone");
+            return;
+        }
+        if (CallWatch.inCallNow()) {
+            // The microphone is silent during a call: nothing would be heard.
+            PatchLog.add("reply", "Reply tapped during a call: not listening until it is over");
+            if (state == State.ASKING) stopListening();
+            showCard(title, phrase("Reply after the call", "Rispondi dopo la chiamata"),
+                    action(phrase("Reply", "Rispondi"), VoiceReply::startDictation));
+            setState(State.OFFERED);
+            expireOffer();
             return;
         }
         if (state == State.ASKING) stopListening();
