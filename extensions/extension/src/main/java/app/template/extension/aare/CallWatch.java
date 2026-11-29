@@ -38,6 +38,11 @@ public final class CallWatch {
         return mode != AudioManager.MODE_NORMAL && mode != AudioManager.MODE_INVALID && mode != AudioManager.MODE_CURRENT;
     }
 
+    /** Pure: the voice reply asks "Do you want to reply?" only when [askOn] and no call is going on. */
+    static boolean asksByVoice(boolean askOn, boolean inCall) {
+        return askOn && !inCall;
+    }
+
     /** Pure: the log's words for an audio [mode]. */
     static String modeName(int mode) {
         switch (mode) {

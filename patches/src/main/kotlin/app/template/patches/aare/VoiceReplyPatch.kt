@@ -56,7 +56,7 @@ internal object NoticeAutoDismissFingerprint : Fingerprint(
 @Suppress("unused")
 val voiceReplyPatch = patch(
     name = "Voice reply",
-    description = "Reply to a message by voice: dictate it, hear it read back, and it is sent only after you say yes. Also from the notification centre. Option: listen with the phone locked (Shizuku, with the Tunnel navigation patch's location bridge). Off by default; Android 8+.",
+    description = "Reply to a message by voice: dictate it, hear it read back, and it is sent only after you say yes. Also from the notification centre. Not during a call, when the microphone is silent. Option: listen with the phone locked (Shizuku, with the Tunnel navigation patch's location bridge). Off by default; Android 8+.",
     default = true,
 ) {
     compatibleWith(COMPATIBILITY_AARE)

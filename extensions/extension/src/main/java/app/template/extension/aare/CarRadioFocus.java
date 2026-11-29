@@ -38,6 +38,7 @@ public final class CarRadioFocus {
     /** The car's sound was asked for by {@link #recording} itself, not by audio AARE plays. */
     private static volatile boolean ownRequest;
     /** Set on the thread that calls request() for a recording, so the hooks know it is ours. */
+    private static volatile boolean callNoted;
     private static final ThreadLocal<Boolean> selfCalling = new ThreadLocal<>();
     /** The guidance focus whose release is being kept back, or null. */
     private static volatile WeakReference<Object> pending;
@@ -84,6 +85,13 @@ public final class CarRadioFocus {
 
     private static boolean active() {
         boolean enabled = PatchSettings.isEnabled(null, KEY);
+        // During a call (or its ringing) the car's sound belongs to the call: nothing is asked of it.
+        if (enabled && (replySpeaking || playerSpeaking || recording) && CallWatch.inCallNow()) {
+            if (!callNoted) PatchLog.add("radio", "a call is on: the car's sound is left to the call");
+            callNoted = true;
+            return false;
+        }
+        callNoted = false;
         return holds(enabled, replySpeaking, playerSpeaking)
                 || (recording && holdsForRecording(enabled, PatchSettings.isEnabled(null, PatchSettings.RADIO_PAUSE_RECORDING), true));
     }
