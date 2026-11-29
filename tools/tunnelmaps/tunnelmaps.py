@@ -606,11 +606,12 @@ def build(code, ways):
     return data, len(kept)
 
 
-def due(codes, index, first, today, max_age=MAX_AGE_DAYS):
+def due(codes, index, first, today, max_age=MAX_AGE_DAYS, fast=None):
     """
     The countries to build now, in order: the [first] ones that are due, then the missing ones,
-    then the others from the oldest. A country is due when it isn't in [index] or was built more
-    than [max_age] days before [today] (a date).
+    then the others from the oldest; with [fast] (the codes Geofabrik has a file for), those come
+    before the others, which wait on the shared Overpass servers. A country is due when it isn't
+    in [index] or was built more than [max_age] days before [today] (a date).
     """
     def age(code):
         e = index.get(code)
@@ -620,7 +621,8 @@ def due(codes, index, first, today, max_age=MAX_AGE_DAYS):
 
     todo = [c for c in codes if age(c) is None or age(c) > max_age]
     head = [c for c in first if c in todo]
-    rest = sorted((c for c in todo if c not in head), key=lambda c: (age(c) is not None, -(age(c) or 0), c))
+    rest = sorted((c for c in todo if c not in head),
+                  key=lambda c: (fast is not None and c not in fast, age(c) is not None, -(age(c) or 0), c))
     return head + rest
 
 
@@ -697,7 +699,14 @@ def main(argv=None):
         for code in sorted(names):
             files[code] = file_name(names[code], code, taken)
             taken.add(files[code])
-        for code in due(sorted(names), index, first, today):
+        fast = None
+        try:
+            with _get(GEOFABRIK_INDEX) as r:
+                geo = json.load(r)
+            fast = {c for c in names if geofabrik_extract(geo, c)}
+        except Exception as e:  # without Geofabrik's list, the usual order
+            print("Geofabrik's list not loaded (%s): the usual order" % e, file=sys.stderr)
+        for code in due(sorted(names), index, first, today, fast=fast):
             print("%s %s" % (code, files[code]))
         return 0
     if args.cmd == "country":
