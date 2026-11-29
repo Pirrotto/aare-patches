@@ -503,8 +503,11 @@ def geofabrik_ways(code):
             if size > GEOFABRIK_MAX_BYTES:
                 print("  %s: Geofabrik's file is %.1f GB, from Overpass" % (code, size / 1e9), file=sys.stderr)
                 return None
+            started = time.monotonic()
             with open(pbf, "wb") as out:
                 shutil.copyfileobj(r, out, 1 << 20)
+        took = max(1, int(time.monotonic() - started))
+        print("  %s: Geofabrik's file, %.2f GB in %d s" % (code, os.path.getsize(pbf) / 1e9, took), file=sys.stderr)
         if size and os.path.getsize(pbf) != size:
             raise RuntimeError("download cut short")
         lines = os.path.join(work, "lines.json")

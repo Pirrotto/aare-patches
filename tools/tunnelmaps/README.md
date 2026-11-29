@@ -41,7 +41,7 @@ Data © OpenStreetMap contributors, [ODbL 1.0](https://opendatacommons.org/licen
   whole file, Geofabrik's cut with a few kilometres around the country: a border tunnel is then in
   both maps, which the phone takes for one. When Geofabrik has no file for a country, its file is
   over 8 GB (the United States), osmium isn't installed or anything fails, the shared Overpass
-  servers do it. One country gets 40 minutes at most; past that it is tried again at the next run.
+  servers do it. One country gets 90 minutes at most; past that it is tried again at the next run.
   A country the shared Overpass servers can't answer whole (Germany and France got a 502 every
   time) is asked for in tiles of its bounding box, each tile split in four again when it fails, two
   more times at most (64 tiles), with the ways merged by their id. It gets 45 minutes; past that it
