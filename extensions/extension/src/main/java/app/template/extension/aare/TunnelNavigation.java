@@ -64,6 +64,9 @@ public final class TunnelNavigation {
     private static double pendingTravelledM;
     private static float pendingSpeed;
     private static TunnelMath.ErrorLearner pendingLearner;
+    private static double pendingBest = Double.NaN;
+    private static long pendingBestDt;
+    private static float pendingBestAccuracy;
 
     // Last real fix.
     private static Location lastFix;
@@ -197,7 +200,7 @@ public final class TunnelNavigation {
                 // Each way's error is learned only from an estimate that used it alone.
                 TunnelMath.ErrorLearner learner = !usedMap ? (usedGyro ? errorRate : null)
                         : TunnelMath.mapLearned(travelledM, gyroM) ? mapErrorRate : null;
-                pendingEstimate = null;
+                finishLate(); // a previous tunnel's window, if a new tunnel came within it
                 // Long enough and not stopped at its limit: only the exit fix was too vague.
                 boolean vague = notLearned != null && travelledM >= TunnelMath.ErrorLearner.MIN_TUNNEL_M && !limitLogged;
                 // A tunnel long enough to learn from that wasn't counted says why, so a slow learning is explained.
@@ -220,6 +223,7 @@ public final class TunnelNavigation {
                         pendingTravelledM = travelledM;
                         pendingSpeed = v != null ? v : fix.hasSpeed() ? fix.getSpeed() : Float.NaN;
                         pendingLearner = learner;
+                        pendingBest = Double.NaN;
                         learnLate(fix, now);
                     }
                 }
@@ -257,9 +261,7 @@ public final class TunnelNavigation {
     private static void learnLate(Location fix, long now) {
         long dt = now - pendingAt;
         if (dt > TunnelMath.EXIT_WAIT_MS) {
-            PatchLog.add("tunnel", "error not learned from this tunnel: no fix within "
-                    + (int) TunnelMath.LATE_ACCURACY_M + " m in the " + TunnelMath.EXIT_WAIT_MS / 1000 + " s after the exit");
-            pendingEstimate = null;
+            finishLate();
             return;
         }
         if (!fix.hasAccuracy() || fix.getAccuracy() > TunnelMath.LATE_ACCURACY_M) return;
@@ -270,13 +272,31 @@ public final class TunnelNavigation {
         double per100 = TunnelMath.lateErrorPer100m(off, pendingEstimate.bearingTo(fix), dt, pendingSpeed, speedNow,
                 heading, fix.getAccuracy(), pendingTravelledM);
         if (Double.isNaN(per100)) return; // speed or heading unknown: wait for another fix
+        // Every fix of the window gives an upper bound of the same error: the lowest one is kept.
+        if (Double.isNaN(pendingBest) || per100 < pendingBest) {
+            pendingBest = per100;
+            pendingBestDt = dt;
+            pendingBestAccuracy = fix.getAccuracy();
+        }
+    }
+
+    /** The window after a vague exit is over: its lowest bound is learned, if any. */
+    private static void finishLate() {
+        if (pendingEstimate == null) return;
         TunnelMath.ErrorLearner learner = pendingLearner;
+        double best = pendingBest;
         pendingEstimate = null;
-        PatchLog.add("tunnel", "error measured " + String.format(java.util.Locale.ROOT, "%.1f", dt / 1000.0)
-                + " s after the exit, with a fix of " + Math.round(fix.getAccuracy()) + " m: at most "
-                + String.format(java.util.Locale.ROOT, "%.1f", per100) + " m per 100 m (with the fix's accuracy"
-                + (dt > 0 ? " and a margin for the " + String.format(java.util.Locale.ROOT, "%.1f", dt / 1000.0) + " s" : "") + ")");
-        learn(learner, per100);
+        pendingBest = Double.NaN;
+        if (Double.isNaN(best)) {
+            PatchLog.add("tunnel", "error not learned from this tunnel: no fix within "
+                    + (int) TunnelMath.LATE_ACCURACY_M + " m in the " + TunnelMath.EXIT_WAIT_MS / 1000 + " s after the exit");
+            return;
+        }
+        PatchLog.add("tunnel", "error measured " + String.format(java.util.Locale.ROOT, "%.1f", pendingBestDt / 1000.0)
+                + " s after the exit, with a fix of " + Math.round(pendingBestAccuracy) + " m: at most "
+                + String.format(java.util.Locale.ROOT, "%.1f", best) + " m per 100 m (the lowest of the "
+                + TunnelMath.EXIT_WAIT_MS / 1000 + " s after the exit, with the fix's accuracy and a margin)");
+        learn(learner, best);
     }
 
     // endregion
