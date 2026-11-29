@@ -149,6 +149,7 @@ public final class RecordingPause {
             hubMissingNoted = false;
             main().postDelayed(musicPoll, MUSIC_POLL_MS);
             changed(audio.getActiveRecordingConfigurations());
+            CallWatch.start(app);
         } catch (Throwable t) {
             Log.w(TAG, "start", t);
             PatchLog.add("radio", "can't watch recordings: " + t.getClass().getSimpleName());
@@ -177,6 +178,7 @@ public final class RecordingPause {
         musicChecked = false;
         musicSeenAt = -1;
         CarRadioFocus.sessionClosed();
+        CallWatch.stop();
     }
 
     private static void changed(List<AudioRecordingConfiguration> configs) {

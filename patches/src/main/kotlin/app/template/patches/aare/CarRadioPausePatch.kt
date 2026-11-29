@@ -46,7 +46,7 @@ internal object CarSessionOnClosedFingerprint : Fingerprint(
 @Suppress("unused")
 val carRadioPausePatch = patch(
     name = "Car radio pause",
-    description = "The car's radio pauses while AARE reads a message or you reply by voice, instead of only getting quieter; optionally also while a phone app records, and the phone's music with it. Navigation prompts unchanged. Off by default.",
+    description = "The car's radio pauses while AARE reads a message or you reply by voice, instead of only getting quieter; optionally also while a phone app records, and the phone's music with it. The diagnostics note each call's start, end and where its sound goes. Navigation prompts unchanged. Off by default.",
     default = true,
 ) {
     compatibleWith(COMPATIBILITY_AARE)
