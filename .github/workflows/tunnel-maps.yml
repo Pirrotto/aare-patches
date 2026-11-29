@@ -4,11 +4,14 @@ name: Tunnel maps
 # published as assets of the "tunnel-maps" release (a pre-release, never "latest", so Morphe and the
 # patch releases ignore it). Only countries whose file changed are uploaded again. On a pull request
 # that touches the builder, only its tests and a dry run for one country, nothing published.
+# The data comes from Geofabrik's daily country files (osmium-tool on the runner), or from the shared
+# Overpass servers for a country Geofabrik has no file for or when that fails.
 # Every day it builds the countries that are due (missing, or built more than 30 days ago), the
 # owner's country and its neighbours first, and stops before GitHub's time limit: what is left is
 # done the next day, so each country is rebuilt about once a month. GitHub runs the schedule and the
-# manual start only from main; a push to dev that changes the builder publishes too, so the maps can
-# be tried with the test builds before a release.
+# manual start only from main, but they always take the builder from dev, so an improvement there is
+# used from the next night on, without waiting for a release; a push to dev that changes the builder
+# publishes too. A pull request tests its own builder.
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -35,6 +38,11 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The builder from dev (see the top); a pull request tests its own.
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'dev' }}
+      - name: osmium-tool (Geofabrik's files)
+        run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool && osmium --version | head -n1
       - name: Unit tests
         run: python3 -m unittest discover -s tools/tunnelmaps -v
       - name: Dry run (Switzerland, not published)
@@ -59,6 +67,11 @@ jobs:
       TAG: tunnel-maps
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The builder from dev (see the top); a pull request tests its own.
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'dev' }}
+      - name: osmium-tool (Geofabrik's files)
+        run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool && osmium --version | head -n1
 
       - name: The release (created once)
         run: |
@@ -131,5 +144,5 @@ jobs:
             rm -f "work/$cc.tun" "work/$cc.tun.sig" "work/$file"
             sleep 5  # Overpass is shared: one country at a time
           done <<< "$list"
-          echo "published $done, unchanged $same, left for tomorrow $left, failed:${failed:- none}"
+          echo "published $done, unchanged $same, left for tomorrow $left, failed:${failed:- none}" | tee -a "$GITHUB_STEP_SUMMARY"
           # A failed country keeps its published file; it is tried again at the next run.

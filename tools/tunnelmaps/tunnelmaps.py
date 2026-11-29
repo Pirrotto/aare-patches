@@ -30,8 +30,12 @@ import gzip
 import hashlib
 import json
 import math
+import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unicodedata
 import time
 import urllib.parse
@@ -375,7 +379,8 @@ def tile_elements(code, box, depth, fetch=None, deadline=None):
         return merge_elements(*[tile_elements(code, q, depth - 1, fetch, deadline) for q in split(box)])
 
 
-def country_ways(code):
+def overpass_ways(code):
+    """The country's tunnel ways from Overpass: whole, else in tiles."""
     try:
         return from_overpass(overpass(_tunnel_query(code, REQUEST_S))["elements"])
     except RuntimeError as whole:
@@ -384,6 +389,145 @@ def country_ways(code):
     deadline = time.monotonic() + TILES_BUDGET_S
     elements = merge_elements(*[tile_elements(code, q, TILE_DEPTH - 1, deadline=deadline) for q in split(box)])
     return from_overpass(elements)
+
+
+def country_ways(code):
+    """
+    The country's tunnel ways: from its Geofabrik extract when there is one (fast, and no shared
+    server to wait for), else, or when that fails, from Overpass.
+    """
+    try:
+        ways = geofabrik_ways(code)
+        if ways is not None:
+            print("  %s: from Geofabrik, %d tunnel ways" % (code, len(ways)), file=sys.stderr)
+            return ways
+    except Exception as e:  # a download or osmium problem: Overpass can still do it
+        print("  %s: Geofabrik failed (%s), from Overpass" % (code, e), file=sys.stderr)
+    return overpass_ways(code)
+
+# endregion
+
+# region Geofabrik
+
+# Geofabrik publishes OpenStreetMap every day, cut by country, and lists every file with the
+# countries' ISO codes. The tunnels are taken out of the country's file with osmium-tool on the
+# runner, keeping, as Overpass's way(area) does, every tunnel way with a point inside the country's
+# boundary (from the same file). Nothing of this runs on the phone.
+GEOFABRIK_INDEX = "https://download.geofabrik.de/index-v1-nogeom.json"
+# A bigger file (the United States' 11 GB) doesn't fit the runner's disk: Overpass does it.
+GEOFABRIK_MAX_BYTES = 8 * 1000 ** 3
+GEOFABRIK_TIMEOUT_S = 120
+USER_AGENT = "aare-patches tunnel maps (https://github.com/Pirrotto/aare-patches)"
+# All ways as lines (a closed tunnel way is still a road), no areas.
+OSMIUM_LINES = {"linear_tags": True, "area_tags": False}
+_geofabrik_index = None
+
+
+def geofabrik_extract(index, code):
+    """
+    The pbf URL of [code]'s extract in Geofabrik's [index] (its JSON), or None. Geofabrik puts a
+    code on the smallest extract that holds the country; with several, the one with fewest codes.
+    """
+    best = None
+    for f in index.get("features", []):
+        p = f.get("properties", {})
+        codes = p.get("iso3166-1:alpha2") or []
+        url = (p.get("urls") or {}).get("pbf")
+        if code in codes and url and url.startswith("https://download.geofabrik.de/"):
+            if best is None or len(codes) < best[0]:
+                best = (len(codes), url)
+    return best[1] if best else None
+
+
+def boundary(features, code):
+    """The GeoJSON geometry of [code]'s country boundary among exported [features], or None."""
+    for f in features:
+        p = f.get("properties", {})
+        g = f.get("geometry") or {}
+        if (p.get("ISO3166-1") == code or p.get("ISO3166-1:alpha2") == code) and p.get("admin_level") == "2" \
+                and g.get("type") in ("Polygon", "MultiPolygon"):
+            return g
+    return None
+
+
+def from_geojson(features):
+    """The tunnel ways among osmium's exported [features] (lines with their tags), as Overpass'."""
+    allowed = re.compile("^(%s)$" % HIGHWAYS)
+    elements = []
+    for f in features:
+        p = f.get("properties", {})
+        g = f.get("geometry") or {}
+        if g.get("type") != "LineString" or p.get("tunnel") != "yes" or not allowed.match(p.get("highway", "")):
+            continue
+        tags = {k: v for k, v in p.items() if isinstance(v, str)}
+        elements.append({"type": "way", "tags": tags,
+                         "geometry": [{"lat": c[1], "lon": c[0]} for c in g.get("coordinates", [])]})
+    return from_overpass(elements)
+
+
+def _get(url, timeout=GEOFABRIK_TIMEOUT_S):
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=timeout)
+
+
+def _osmium(*args):
+    subprocess.run(("osmium",) + args + ("--no-progress",), check=True, stdout=subprocess.DEVNULL)
+
+
+def _features(path):
+    with open(path) as f:
+        for line in f:
+            line = line.strip().lstrip("\x1e")
+            if line:
+                yield json.loads(line)
+
+
+def geofabrik_ways(code):
+    """
+    [code]'s tunnel ways from its Geofabrik extract; None when Geofabrik has no extract for it, it
+    is too big, osmium isn't installed, or its boundary isn't in the file (then Overpass does it).
+    """
+    global _geofabrik_index
+    if shutil.which("osmium") is None:
+        return None
+    if _geofabrik_index is None:
+        with _get(GEOFABRIK_INDEX) as r:
+            _geofabrik_index = json.load(r)
+    url = geofabrik_extract(_geofabrik_index, code)
+    if url is None:
+        return None
+    work = tempfile.mkdtemp(prefix="tunnelmaps-")
+    try:
+        pbf = os.path.join(work, "country.osm.pbf")
+        with _get(url) as r:
+            size = int(r.headers.get("Content-Length") or 0)
+            if size > GEOFABRIK_MAX_BYTES:
+                print("  %s: Geofabrik's file is %.1f GB, from Overpass" % (code, size / 1e9), file=sys.stderr)
+                return None
+            with open(pbf, "wb") as out:
+                shutil.copyfileobj(r, out, 1 << 20)
+        if size and os.path.getsize(pbf) != size:
+            raise RuntimeError("download cut short")
+        lines = os.path.join(work, "lines.json")
+        with open(lines, "w") as f:
+            json.dump(OSMIUM_LINES, f)
+        # The boundary, from the same day's data.
+        _osmium("tags-filter", pbf, "r/admin_level=2", "-o", os.path.join(work, "b.pbf"))
+        _osmium("export", os.path.join(work, "b.pbf"), "-f", "geojsonseq", "-o", os.path.join(work, "b.json"))
+        shape = boundary(_features(os.path.join(work, "b.json")), code)
+        if shape is None:
+            print("  %s: no boundary in Geofabrik's file, from Overpass" % code, file=sys.stderr)
+            return None
+        with open(os.path.join(work, "country.geojson"), "w") as f:
+            json.dump({"type": "Feature", "properties": {}, "geometry": shape}, f)
+        # Tunnel ways (whole, with their points), then those with a point inside the country.
+        _osmium("tags-filter", pbf, "w/tunnel=yes", "-o", os.path.join(work, "t.pbf"))
+        os.remove(pbf)
+        _osmium("extract", "-p", os.path.join(work, "country.geojson"), "-s", "complete_ways",
+                os.path.join(work, "t.pbf"), "-o", os.path.join(work, "c.pbf"))
+        _osmium("export", os.path.join(work, "c.pbf"), "-c", lines, "-f", "geojsonseq", "-o", os.path.join(work, "c.json"))
+        return from_geojson(_features(os.path.join(work, "c.json")))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 # endregion
 
