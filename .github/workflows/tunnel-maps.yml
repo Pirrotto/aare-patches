@@ -26,8 +26,9 @@ on:
       - 'tools/tunnelmaps/**'
       - '.github/workflows/tunnel-maps.yml'
 
+# Publishing runs one at a time; a pull request's tests (nothing published) don't wait behind them.
 concurrency:
-  group: tunnel-maps
+  group: ${{ github.event_name == 'pull_request' && format('tunnel-maps-pr-{0}', github.ref) || 'tunnel-maps' }}
   cancel-in-progress: false
 
 jobs:
