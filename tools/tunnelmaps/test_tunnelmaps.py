@@ -239,3 +239,68 @@ class NamesTest(unittest.TestCase):
             tm.names_or_cached(fail, "CH Switzerland\n")
         with self.assertRaises(RuntimeError):
             tm.names_or_cached(fail, "")
+
+
+class GeofabrikTest(unittest.TestCase):
+    INDEX = {"features": [
+        {"properties": {"id": "europe", "iso3166-1:alpha2": [], "urls": {"pbf": "https://download.geofabrik.de/europe-latest.osm.pbf"}}},
+        {"properties": {"id": "alps", "iso3166-1:alpha2": ["CH", "LI", "AT"], "urls": {"pbf": "https://download.geofabrik.de/europe/alps-latest.osm.pbf"}}},
+        {"properties": {"id": "switzerland", "iso3166-1:alpha2": ["CH"], "urls": {"pbf": "https://download.geofabrik.de/europe/switzerland-latest.osm.pbf"}}},
+        {"properties": {"id": "elsewhere", "iso3166-1:alpha2": ["XX"], "urls": {"pbf": "https://example.com/xx.osm.pbf"}}},
+    ]}
+
+    def test_the_smallest_extract_of_the_country_is_taken(self):
+        self.assertEqual("https://download.geofabrik.de/europe/switzerland-latest.osm.pbf", tm.geofabrik_extract(self.INDEX, "CH"))
+        self.assertEqual("https://download.geofabrik.de/europe/alps-latest.osm.pbf", tm.geofabrik_extract(self.INDEX, "AT"))
+
+    def test_no_extract_or_one_off_geofabrik_is_not_used(self):
+        self.assertIsNone(tm.geofabrik_extract(self.INDEX, "FR"))
+        self.assertIsNone(tm.geofabrik_extract(self.INDEX, "XX"))
+        self.assertIsNone(tm.geofabrik_extract({}, "CH"))
+
+    def test_the_country_boundary_is_found(self):
+        poly = {"type": "MultiPolygon", "coordinates": []}
+        features = [
+            {"properties": {"ISO3166-1": "CH", "admin_level": "4"}, "geometry": {"type": "Polygon", "coordinates": []}},
+            {"properties": {"ISO3166-1": "DE", "admin_level": "2"}, "geometry": {"type": "Polygon", "coordinates": []}},
+            {"properties": {"ISO3166-1": "CH", "admin_level": "2"}, "geometry": {"type": "LineString", "coordinates": []}},
+            {"properties": {"ISO3166-1": "CH", "admin_level": "2"}, "geometry": poly},
+        ]
+        self.assertIs(poly, tm.boundary(features, "CH"))
+        self.assertIsNone(tm.boundary(features, "FR"))
+
+    def test_only_car_road_tunnels_are_kept_in_their_direction(self):
+        line = lambda *pts: {"type": "LineString", "coordinates": [[lon, lat] for lat, lon in pts]}
+        features = [
+            {"properties": {"highway": "motorway", "tunnel": "yes"}, "geometry": line((46.0, 8.0), (46.01, 8.0))},
+            {"properties": {"highway": "primary", "tunnel": "yes", "oneway": "-1"}, "geometry": line((46.0, 8.1), (46.01, 8.1))},
+            {"properties": {"highway": "footway", "tunnel": "yes"}, "geometry": line((46.0, 8.2), (46.01, 8.2))},
+            {"properties": {"highway": "primary", "tunnel": "building_passage"}, "geometry": line((46.0, 8.3), (46.01, 8.3))},
+            {"properties": {"railway": "rail", "tunnel": "yes"}, "geometry": line((46.0, 8.4), (46.01, 8.4))},
+            {"properties": {"highway": "primary", "tunnel": "yes"}, "geometry": {"type": "Point", "coordinates": [8.5, 46.0]}},
+        ]
+        ways = tm.from_geojson(features)
+        self.assertEqual([(True, [(46.0, 8.0), (46.01, 8.0)]), (True, [(46.01, 8.1), (46.0, 8.1)])], ways)
+
+    def test_without_osmium_geofabrik_is_skipped(self):
+        which = tm.shutil.which
+        tm.shutil.which = lambda name: None
+        try:
+            self.assertIsNone(tm.geofabrik_ways("CH"))
+        finally:
+            tm.shutil.which = which
+
+    def test_overpass_does_it_when_geofabrik_fails_or_has_nothing(self):
+        geo, over = tm.geofabrik_ways, tm.overpass_ways
+        tm.overpass_ways = lambda code: ["overpass " + code]
+        try:
+            def fails(code):
+                raise RuntimeError("download cut short")
+            tm.geofabrik_ways = fails
+            self.assertEqual(["overpass FR"], tm.country_ways("FR"))
+            tm.geofabrik_ways = lambda code: None
+            self.assertEqual(["overpass FR"], tm.country_ways("FR"))
+            tm.geofabrik_ways = lambda code: ["geofabrik " + code]
+            self.assertEqual(["geofabrik FR"], tm.country_ways("FR"))
+        finally:
+            tm.geofabrik_ways, tm.overpass_ways = geo, over
