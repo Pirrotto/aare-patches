@@ -316,8 +316,12 @@ final class TunnelMaps {
             }
             String country = here ? networkCountry(app) : null;
             if (country != null && index.containsKey(country) && !installed(app).contains(country)) wanted.add(country);
+            // "Add the country I'm in" for a country not built yet: added once it is on the page.
+            if (country != null && !index.containsKey(country)) PatchLog.add("maps", "automatic update: no map yet for the country you're in");
+            int left = wanted.size();
             for (String c : wanted) {
                 if (TunnelNavigation.connected()) break; // a car came: the rest tomorrow
+                left--;
                 try {
                     download(app, c, index);
                     got++;
@@ -326,7 +330,14 @@ final class TunnelMaps {
                     PatchLog.add("maps", "automatic update: a map failed (" + f.getMessage() + ")");
                 }
             }
-            if (got > 0 || failed > 0) PatchLog.add("maps", "automatic update: " + got + " maps downloaded, " + failed + " failed");
+            // One line per daily check, so the diagnostics show the update is alive.
+            if (got > 0 || failed > 0 || left > 0) {
+                PatchLog.add("maps", "automatic update: " + got + " maps downloaded, " + failed + " failed"
+                        + (left > 0 ? ", " + left + " left for tomorrow (a car came)" : "")
+                        + (failed > 0 ? "; tried again tomorrow" : ""));
+            } else {
+                PatchLog.add("maps", "automatic update: " + installed(app).size() + " maps on the phone, all up to date");
+            }
         } catch (Failure f) {
             // Silent like AARE's certificate check: tried again at the next Settings open or car disconnect.
             PatchLog.add("maps", "automatic update: index not loaded (" + f.getMessage() + ")");
