@@ -448,15 +448,22 @@ final class TunnelMath {
     /**
      * How far off the estimate really ends up, per metre driven without GPS, learned per car from
      * the error measured at the tunnels' exits. Honest on purpose: until MIN_SAMPLES tunnels were
-     * measured it is ERROR_PER_M; then the worst of the last MAX_SAMPLES plus a MARGIN, never under
-     * FLOOR, so one bad tunnel raises it at once and only a run of good ones lowers it. It may also
+     * measured it is ERROR_PER_M; then the worst of the last MAX_SAMPLES (one in ten left out from
+     * twenty on) plus a MARGIN, never under FLOOR, so one bad tunnel raises it at once and only a run
+     * of good ones lowers it. It may also
      * end up above ERROR_PER_M, if that is what the car measures.
      */
     static final class ErrorLearner {
         /** Tunnels shorter than this (m without GPS) say too little: the start fix's error dominates. */
         static final double MIN_TUNNEL_M = 300;
         static final int MIN_SAMPLES = 5;
-        static final int MAX_SAMPLES = 10;
+        /**
+         * The last tunnels kept. Up to 19 the worst one is reported; then one more of the worst is
+         * left out for each 10 more (the 2nd worst of 20, the 3rd of 30): the more one drives, the
+         * closer the figure gets to the car's real error, and it is still above nine tunnels in
+         * ten, beyond Android's meaning of accuracy (68 % of fixes within it), before MARGIN.
+         */
+        static final int MAX_SAMPLES = 30;
         static final double MARGIN = 1.2;
         /** Never claimed better than 3 m per 100 m, whatever was measured. */
         static final double FLOOR = 0.03;
@@ -485,9 +492,15 @@ final class TunnelMath {
         /** The error per metre to report: ERROR_PER_M until ready. */
         double rate() {
             if (!ready()) return ERROR_PER_M;
-            double worst = 0;
-            for (double v : recent) worst = Math.max(worst, v);
-            return Math.max(FLOOR, worst / 100.0 * MARGIN);
+            return Math.max(FLOOR, reported(new java.util.ArrayList<>(recent)) / 100.0 * MARGIN);
+        }
+
+        /** Pure: the measure reported among [samples] (m per 100 m): see MAX_SAMPLES. */
+        static double reported(java.util.List<Double> samples) {
+            java.util.List<Double> s = new java.util.ArrayList<>(samples);
+            java.util.Collections.sort(s);
+            int leftOut = Math.max(0, s.size() / 10 - 1);
+            return s.get(s.size() - 1 - leftOut);
         }
 
         void reset() {

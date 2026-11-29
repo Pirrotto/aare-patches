@@ -170,11 +170,46 @@ public class TunnelLearnedTest {
         // One bad tunnel raises it at once, above the default too if that is what was measured.
         good.add(15);
         assertEquals(0.18, good.rate(), 1e-12);
-        // It falls back only once ten newer tunnels pushed the bad one out.
-        for (int i = 0; i < 9; i++) good.add(1);
+        // It is left out only once twenty tunnels were measured: one bad one in twenty, not more.
+        for (int i = 0; i < 12; i++) good.add(1);
+        assertEquals(19, good.samples());
         assertEquals(0.18, good.rate(), 1e-12);
         good.add(1);
         assertEquals(TunnelMath.ErrorLearner.FLOOR, good.rate(), 0);
+    }
+
+    @Test
+    public void theMoreTunnelsTheCloserToTheRealError() {
+        java.util.List<Double> m = new java.util.ArrayList<>();
+        // 29.11: one cautious 6.1 among real errors of 0.2 to 4.9 m per 100 m.
+        double[] day = {4.9, 2.3, 6.1, 1.5, 0.7, 1.6, 1.7, 0.2, 1.1, 1.6};
+        for (double v : day) m.add(v);
+        assertEquals(6.1, TunnelMath.ErrorLearner.reported(m), 0); // ten: the worst
+        for (int i = 0; i < 10; i++) m.add(1.5);
+        assertEquals(4.9, TunnelMath.ErrorLearner.reported(m), 0); // twenty: the 2nd worst
+        for (int i = 0; i < 10; i++) m.add(1.5);
+        assertEquals(2.3, TunnelMath.ErrorLearner.reported(m), 0); // thirty: the 3rd worst
+    }
+
+    @Test
+    public void twoBadTunnelsInTwentyStillCount() {
+        java.util.List<Double> m = new java.util.ArrayList<>();
+        for (int i = 0; i < 18; i++) m.add(1.0);
+        m.add(8.0);
+        m.add(9.0);
+        // Only one in ten is left out: the second bad one is reported.
+        assertEquals(8.0, TunnelMath.ErrorLearner.reported(m), 0);
+    }
+
+    @Test
+    public void thirtyTunnelsAreKeptAndReadBack() {
+        TunnelMath.ErrorLearner e = err();
+        for (int i = 0; i < 35; i++) e.add(1 + i % 3);
+        assertEquals(TunnelMath.ErrorLearner.MAX_SAMPLES, e.samples());
+        TunnelMath.ErrorLearner back = err();
+        assertTrue(back.restore(e.save()));
+        assertEquals(30, back.samples());
+        assertEquals(e.rate(), back.rate(), 0);
     }
 
     @Test
