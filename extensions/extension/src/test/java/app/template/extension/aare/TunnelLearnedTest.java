@@ -1,6 +1,8 @@
 package app.template.extension.aare;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
@@ -245,5 +247,84 @@ public class TunnelLearnedTest {
         // 800 m along a map at 2 %, then 200 m with the gyroscope at 10 %: 16 + 20 m on a 5 m fix.
         assertEquals(41, TunnelMath.withError(5, 0.02 * 800 + 0.10 * 200), 1e-3);
         assertEquals(3, TunnelMath.withError(1, 0), 1e-6);
+    }
+
+    private static final double[][] DAY_29_11 = {{459, 22}, {487, 9}, {523, 21.4}, {528, 32}, {533, 0}, {560, 36.4},
+            {570, 9}, {615, 10}, {643, 23}, {1358, 31}, {2219, 14}, {4375, 70}, {4699, 37.6}};
+
+    private static java.util.List<double[]> day(double[]... more) {
+        java.util.List<double[]> l = new java.util.ArrayList<>(java.util.Arrays.asList(DAY_29_11));
+        l.addAll(java.util.Arrays.asList(more));
+        return l;
+    }
+
+    @Test
+    public void twoPartsAreNeverWorseThanThePer100Line() {
+        // 13 tunnels of 29.11: the best line is the per-100-m one (no fixed part), 6.5 % plus 20 %.
+        double[] m = TunnelMath.TwoPartLearner.fit(day());
+        assertEquals(0, m[0], 1e-9);
+        assertEquals(0.078, m[1], 1e-9);
+        assertEquals(538, TunnelMath.reach(m[0], m[1]), 1);
+    }
+
+    @Test
+    public void withTwentyTunnelsTheFixedPartLetsLongTunnelsGoFurther() {
+        double[] m = TunnelMath.TwoPartLearner.fit(day(new double[]{600, 10}, new double[]{800, 12}, new double[]{1500, 18},
+                new double[]{520, 9}, new double[]{700, 11}, new double[]{3000, 30}, new double[]{550, 8}));
+        // 26.7 m fixed + 1 m per 100 m, both plus 20 %: about 830 m instead of about 540.
+        assertEquals(32.06, m[0], 0.01);
+        assertEquals(0.012, m[1], 1e-9);
+        assertEquals(828, TunnelMath.reach(m[0], m[1]), 1);
+    }
+
+    @Test
+    public void theTwoPartLineStaysAboveTheMeasuredTunnels() {
+        java.util.List<double[]> all = day(new double[]{600, 10}, new double[]{800, 12}, new double[]{1500, 18},
+                new double[]{520, 9}, new double[]{700, 11}, new double[]{3000, 30}, new double[]{550, 8});
+        double[] m = TunnelMath.TwoPartLearner.fit(all);
+        int under = 0;
+        for (double[] s : all) if (m[0] + m[1] * s[0] < s[1]) under++;
+        // Twenty tunnels: at most one left out.
+        assertTrue(under <= 1);
+        // The rate never under its floor, whatever was measured.
+        java.util.List<double[]> perfect = new java.util.ArrayList<>();
+        for (int i = 0; i < 12; i++) perfect.add(new double[]{1000 + i * 100, 0});
+        assertEquals(TunnelMath.TwoPartLearner.RATE_FLOOR * TunnelMath.ErrorLearner.MARGIN, TunnelMath.TwoPartLearner.fit(perfect)[1], 1e-12);
+    }
+
+    @Test
+    public void twoPartsWaitForTenTunnelsAndAreSavedAndReadBack() {
+        TunnelMath.TwoPartLearner t = new TunnelMath.TwoPartLearner();
+        for (int i = 0; i < 9; i++) assertTrue(t.add(DAY_29_11[i][0], DAY_29_11[i][1]));
+        assertNull(t.fit());
+        t.add(DAY_29_11[9][0], DAY_29_11[9][1]);
+        assertNotNull(t.fit());
+        TunnelMath.TwoPartLearner back = new TunnelMath.TwoPartLearner();
+        assertTrue(back.restore(t.save()));
+        assertEquals(10, back.samples());
+        assertArrayEquals(t.fit(), back.fit(), 0);
+    }
+
+    @Test
+    public void aBrokenTwoPartMeasureOrSaveIsRefused() {
+        TunnelMath.TwoPartLearner t = new TunnelMath.TwoPartLearner();
+        assertFalse(t.add(200, 5)); // too short a tunnel
+        assertFalse(t.add(500, -1));
+        assertFalse(t.add(Double.NaN, 5));
+        assertFalse(t.add(500, 600)); // a GPS jump, not an error
+        assertEquals(0, t.samples());
+        assertFalse(t.restore("500:5,x"));
+        assertEquals(0, t.samples());
+        assertFalse(t.restore("500"));
+        assertTrue(t.restore(""));
+        assertFalse(t.restore(null));
+    }
+
+    @Test
+    public void theReachOfAnErrorModel() {
+        // From a 3 m fix the estimate stops at 45 m: 42 m of error to spend.
+        assertEquals(420, TunnelMath.reach(0, 0.10), 1e-9);
+        assertEquals(1000, TunnelMath.reach(30, 0.012), 1e-9);
+        assertEquals(0, TunnelMath.reach(50, 0.01), 0);
     }
 }

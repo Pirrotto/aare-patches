@@ -82,6 +82,10 @@ public final class TunnelNavigation {
     private static double errorPerM = TunnelMath.ERROR_PER_M;
     /** mapErrorRate's value when this estimate started. */
     private static double mapPerM = TunnelMath.ERROR_PER_M;
+    /** The map's fixed error (m), added once when the estimate takes a map; 0 with the per-100-m error. */
+    private static double mapFixedM;
+    /** The map's error in two parts (TunnelMath.TwoPartLearner), kept beside mapErrorRate. */
+    private static final TunnelMath.TwoPartLearner mapTwoParts = new TunnelMath.TwoPartLearner();
     /** The tunnel of the maps this estimate follows, or null (none, or it stopped: the gyroscope goes on). */
     private static volatile TunnelMatch match;
     /** This estimate's error so far: each stretch's distance times its own rate. */
@@ -214,7 +218,7 @@ public final class TunnelNavigation {
                         PatchLog.add("tunnel", "estimate used the tunnel map and " + (int) gyroM
                                 + " m of gyroscope: too much to learn the map's error from it");
                     } else if (notLearned == null) {
-                        learn(learner, per100);
+                        learn(learner, per100, travelledM);
                     } else {
                         // The exit fix itself may do (25 m), else one of the next few seconds.
                         Float v = carSpeed();
@@ -242,8 +246,15 @@ public final class TunnelNavigation {
         }
     }
 
-    private static void learn(TunnelMath.ErrorLearner learner, double per100) {
+    private static void learn(TunnelMath.ErrorLearner learner, double per100, double travelled) {
         synchronized (learnedLock) {
+            if (learner == mapErrorRate && mapTwoParts.add(travelled, per100 / 100 * travelled)) {
+                double[] two = mapTwoParts.fit();
+                PatchLog.add("tunnel", "tunnel map error in two parts: " + mapTwoParts.samples() + " tunnels"
+                        + (two == null ? " (used from " + TunnelMath.TwoPartLearner.MIN_SAMPLES + ")"
+                        : "; " + Math.round(two[0]) + " m + " + String.format(java.util.Locale.ROOT, "%.1f", two[1] * 100)
+                        + " m per 100 m, up to " + Math.round(TunnelMath.reach(two[0], two[1])) + " m"));
+            }
             if (learner.add(per100)) {
                 PatchLog.add("tunnel", (learner == mapErrorRate ? "tunnel map error" : "tunnel error") + " measured "
                         + learner.samples() + " times; reported now "
@@ -296,7 +307,7 @@ public final class TunnelNavigation {
                 + " s after the exit, with a fix of " + Math.round(pendingBestAccuracy) + " m: at most "
                 + String.format(java.util.Locale.ROOT, "%.1f", best) + " m per 100 m (the lowest of the "
                 + TunnelMath.EXIT_WAIT_MS / 1000 + " s after the exit, with the fix's accuracy and a margin)");
-        learn(learner, best);
+        learn(learner, best, pendingTravelledM);
     }
 
     // endregion
@@ -374,6 +385,13 @@ public final class TunnelNavigation {
             synchronized (learnedLock) {
                 errorPerM = errorRate.rate();
                 mapPerM = mapErrorRate.rate();
+                mapFixedM = 0;
+                // The two-part error, when it lets the estimate go further (both are honest).
+                double[] two = mapTwoParts.fit();
+                if (two != null && TunnelMath.reach(two[0], two[1]) > TunnelMath.reach(0, mapPerM)) {
+                    mapFixedM = two[0];
+                    mapPerM = two[1];
+                }
             }
             errorM = 0;
             gyroM = 0;
@@ -397,7 +415,8 @@ public final class TunnelNavigation {
             if (maps != null) {
                 match = maps.match(lastFix.getLatitude(), lastFix.getLongitude(), bearing);
                 PatchLog.add("tunnel", match != null
-                        ? "follows a tunnel of the maps (error " + String.format(java.util.Locale.ROOT, "%.1f", mapPerM * 100) + " m per 100 m)"
+                        ? "follows a tunnel of the maps (error " + (mapFixedM > 0 ? (int) Math.round(mapFixedM) + " m + " : "")
+                                + String.format(java.util.Locale.ROOT, "%.1f", mapPerM * 100) + " m per 100 m)"
                         : "no tunnel of the maps here, or not sure which: the gyroscope");
             }
         }
@@ -452,6 +471,7 @@ public final class TunnelNavigation {
             next.setLatitude(p[0]);
             next.setLongitude(p[1]);
             bearing = match.bearing(); // the gyroscope goes on from here if the map stops
+            if (!usedMap) errorM += mapFixedM; // the fixed part, once
             usedMap = true;
             if (stop == null) {
                 errorM += mapPerM * distance;
@@ -614,6 +634,11 @@ public final class TunnelNavigation {
     /** AARE's private storage, excluded from backup (AARE sets allowBackup=false). */
     private static final String LEARNED_PREFS = "aare_patches_tunnel";
     private static final String CAR_PREFIX = "car_";
+    /**
+     * The map's two-part error per car, in its own key: older builds keep reading CAR_PREFIX as
+     * they did, and going back to one loses nothing else.
+     */
+    private static final String TWO_PARTS_PREFIX = "map2_";
     /** Cars kept: past it, the one saved longest ago is dropped. */
     private static final int MAX_CARS = 5;
     /** While driving, what was learned is saved this often: the car can disconnect at any time. */
@@ -649,6 +674,7 @@ public final class TunnelNavigation {
         gyroLogged = false;
         SharedPreferences prefs = learnedPrefs();
         double corr = TunnelMath.Learned.decode(prefs == null ? null : prefs.getString(CAR_PREFIX + car, null), turnGain, speedGain, gyroBias, errorRate, mapErrorRate);
+        mapTwoParts.restore(prefs == null ? null : prefs.getString(TWO_PARTS_PREFIX + car, null));
         if (Double.isNaN(corr)) {
             gyroCorrelation = 0;
             PatchLog.add("tunnel", "nothing learned yet for this car: learning from the GPS");
@@ -661,19 +687,20 @@ public final class TunnelNavigation {
                 + ", gyro offset " + String.format(java.util.Locale.ROOT, "%.4f", gyroBias.bias())
                 + ", tunnel error " + String.format(java.util.Locale.ROOT, "%.1f", errorRate.rate() * 100) + " m per 100 m ("
                 + errorRate.samples() + " tunnels), tunnel map error " + String.format(java.util.Locale.ROOT, "%.1f", mapErrorRate.rate() * 100)
-                + " m per 100 m (" + mapErrorRate.samples() + " tunnels)");
+                + " m per 100 m (" + mapErrorRate.samples() + " tunnels; in two parts " + mapTwoParts.samples() + ")");
     }
 
     /** Saves what was learned for the current car, if anything (call with learnedLock held). */
     private static void saveLearned() {
         if (learnedCar == null || (turnGain.samples() == 0 && speedGain.samples() == 0 && gyroBias.samples() == 0 && errorRate.samples() == 0 && mapErrorRate.samples() == 0
-                && gyroCorrelation == 0)) return;
+                && mapTwoParts.samples() == 0 && gyroCorrelation == 0)) return;
         SharedPreferences prefs = learnedPrefs();
         if (prefs == null) return;
         try {
             SharedPreferences.Editor edit = prefs.edit();
             edit.putString(CAR_PREFIX + learnedCar,
                     TunnelMath.Learned.encode(System.currentTimeMillis(), gyroCorrelation, turnGain, speedGain, gyroBias, errorRate, mapErrorRate));
+            edit.putString(TWO_PARTS_PREFIX + learnedCar, mapTwoParts.save());
             // Keep at most MAX_CARS: drop the ones saved longest ago, never the current one.
             java.util.List<java.util.Map.Entry<String, ?>> others = new java.util.ArrayList<>();
             for (java.util.Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
@@ -681,7 +708,11 @@ public final class TunnelNavigation {
             }
             java.util.Collections.sort(others, (a, b) -> Long.compare(
                     TunnelMath.Learned.savedAt(String.valueOf(a.getValue())), TunnelMath.Learned.savedAt(String.valueOf(b.getValue()))));
-            for (int i = 0; i < others.size() - (MAX_CARS - 1); i++) edit.remove(others.get(i).getKey());
+            for (int i = 0; i < others.size() - (MAX_CARS - 1); i++) {
+                String key = others.get(i).getKey();
+                edit.remove(key);
+                edit.remove(TWO_PARTS_PREFIX + key.substring(CAR_PREFIX.length()));
+            }
             edit.apply();
         } catch (Throwable t) {
             Log.w(TAG, "saveLearned", t);
@@ -696,6 +727,7 @@ public final class TunnelNavigation {
             gyroBias.reset();
             errorRate.reset();
             mapErrorRate.reset();
+            mapTwoParts.reset();
             gyroCorrelation = 0;
             gyroLogged = false;
             learnedCar = null;
