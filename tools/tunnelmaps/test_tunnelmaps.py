@@ -1,4 +1,5 @@
 """Tests of the tunnel maps builder: python3 -m unittest discover tools/tunnelmaps"""
+import datetime
 import gzip
 import unittest
 
@@ -304,3 +305,15 @@ class GeofabrikTest(unittest.TestCase):
             self.assertEqual(["geofabrik FR"], tm.country_ways("FR"))
         finally:
             tm.geofabrik_ways, tm.overpass_ways = geo, over
+
+
+class GeofabrikFirstTest(unittest.TestCase):
+    TODAY = datetime.date(2026, 11, 29)
+
+    def test_countries_with_a_geofabrik_file_come_first(self):
+        # AI and BB have no Geofabrik file: they wait on Overpass, after FR and NL.
+        order = tm.due(["AI", "BB", "CH", "FR", "NL"], {}, ["CH"], self.TODAY, fast={"CH", "FR", "NL"})
+        self.assertEqual(["CH", "FR", "NL", "AI", "BB"], order)
+
+    def test_without_the_list_the_order_is_unchanged(self):
+        self.assertEqual(["CH", "AI", "BB", "FR"], tm.due(["AI", "BB", "CH", "FR"], {}, ["CH"], self.TODAY))
