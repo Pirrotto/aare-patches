@@ -538,6 +538,107 @@ final class TunnelMath {
         }
     }
 
+    /**
+     * How far (m) an estimate goes before its accuracy passes STOP_ACCURACY_M, from a 3 m fix, with a
+     * fixed error [fixedM] once on the map and [perM] per metre.
+     */
+    static double reach(double fixedM, double perM) {
+        if (!(perM > 0)) return Double.POSITIVE_INFINITY;
+        return Math.max(0, (STOP_ACCURACY_M - 3 - fixedM) / perM);
+    }
+
+    /**
+     * The tunnel map's error in two parts, learned from each tunnel's length and error at its exit:
+     * a fixed part (mostly how far off the GPS is where a tunnel starts and ends, the same in a
+     * short tunnel as in a long one) and a part per metre (how the estimate drifts along the map).
+     * Of every line fixed + rate x length that stays above the measured errors (one in ten of the
+     * worst left out from twenty on, as ErrorLearner), the one that lets an estimate go furthest is
+     * taken, the rate never under RATE_FLOOR, then both get ErrorLearner.MARGIN. Used instead of
+     * the per-100-m error only when it lets the estimate go further: both stay above what was measured.
+     */
+    static final class TwoPartLearner {
+        static final int MIN_SAMPLES = 10;
+        static final int MAX_SAMPLES = 30;
+        /** Never claimed better than 1 m per 100 m: the longest tunnels measured drift about that. */
+        static final double RATE_FLOOR = 0.01;
+        static final double RATE_MAX = 0.10;
+        static final double RATE_STEP = 0.001;
+
+        /** {length m, error m}, oldest first. */
+        private final java.util.ArrayDeque<double[]> recent = new java.util.ArrayDeque<>();
+
+        boolean add(double lengthM, double errorM) {
+            if (!finite(lengthM) || !finite(errorM) || lengthM < ErrorLearner.MIN_TUNNEL_M || errorM < 0
+                    || errorM / lengthM * 100 > ErrorLearner.MAX_PER_100) return false;
+            recent.addLast(new double[]{lengthM, errorM});
+            while (recent.size() > MAX_SAMPLES) recent.removeFirst();
+            return true;
+        }
+
+        int samples() {
+            return recent.size();
+        }
+
+        /** {fixed m, per metre}, with the margin; null until MIN_SAMPLES tunnels. */
+        double[] fit() {
+            return recent.size() < MIN_SAMPLES ? null : fit(new java.util.ArrayList<>(recent));
+        }
+
+        /** Pure: see the class. */
+        static double[] fit(java.util.List<double[]> samples) {
+            double[] best = null;
+            double bestReach = -1;
+            int steps = (int) Math.round((RATE_MAX - RATE_FLOOR) / RATE_STEP);
+            for (int i = 0; i <= steps; i++) {
+                double rate = RATE_FLOOR + i * RATE_STEP;
+                java.util.List<Double> left = new java.util.ArrayList<>();
+                for (double[] s : samples) left.add(s[1] - rate * s[0]);
+                double fixed = Math.max(0, ErrorLearner.reported(left));
+                double[] model = {fixed * ErrorLearner.MARGIN, rate * ErrorLearner.MARGIN};
+                double r = reach(model[0], model[1]);
+                if (r > bestReach) {
+                    bestReach = r;
+                    best = model;
+                }
+            }
+            return best;
+        }
+
+        void reset() {
+            recent.clear();
+        }
+
+        String save() {
+            StringBuilder b = new StringBuilder();
+            for (double[] s : recent) {
+                if (b.length() > 0) b.append(',');
+                b.append(s[0]).append(':').append(s[1]);
+            }
+            return b.toString();
+        }
+
+        /** Takes back what [save] wrote; anything malformed leaves it at nothing learned. */
+        boolean restore(String saved) {
+            reset();
+            if (saved == null || saved.isEmpty()) return saved != null;
+            String[] p = saved.split(",", -1);
+            if (p.length > MAX_SAMPLES) return false;
+            try {
+                for (String v : p) {
+                    String[] de = v.split(":", -1);
+                    if (de.length != 2 || !add(Double.parseDouble(de[0]), Double.parseDouble(de[1]))) {
+                        reset();
+                        return false;
+                    }
+                }
+                return true;
+            } catch (NumberFormatException e) {
+                reset();
+                return false;
+            }
+        }
+    }
+
     private static boolean finite(double d) {
         return !Double.isNaN(d) && !Double.isInfinite(d);
     }
