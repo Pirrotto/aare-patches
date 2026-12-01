@@ -101,7 +101,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Get the patched APK
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: patched-apk-${{ github.run_id }}
           path: work
