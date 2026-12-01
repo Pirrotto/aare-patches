@@ -75,7 +75,7 @@ jobs:
 
       - name: Keep the test build (dev only)
         if: github.ref == 'refs/heads/dev'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.name.outputs.name }}
           path: work/test-build/*.mpp
@@ -83,7 +83,7 @@ jobs:
           retention-days: 14
 
       - name: Keep the patched APK for the emulator test (1 day)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: patched-apk-${{ github.run_id }}
           path: work/patched.apk
@@ -125,7 +125,7 @@ jobs:
 
       - name: Keep screenshots and log (3 days)
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: emulator-smoke-${{ github.run_id }}
           path: work/smoke
